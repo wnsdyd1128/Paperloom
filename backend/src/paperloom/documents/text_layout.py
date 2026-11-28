@@ -51,7 +51,9 @@ Box = tuple[float, float, float, float]  # left, bottom, right, top (PDF 사용�
 #     표기, CROS-RT의 세로 IEEE 표기가 한 글자씩 문단이 되어 글로 읽기에 줄줄이 나왔다)
 # 20: 굵은 run-in 제목으로 시작하는 첫 줄은 글자 상자 높이가 달라도 글꼴 크기가 같으면 다음 줄과 한 문단(_after_run_in_heading,
 #     2026-11-20 사용자 논문 EdgePace: 첫 줄만 떨어져 그 번역이 아주 작아졌다)
-LAYOUT_VERSION = "20"
+# 21: 잘라내기 경로가 여럿이면 교집합으로 본다(reading.figures._clip_box, 2026-11-29 사용자 논문 RT-1 6쪽: Form /BBox가 잘라 낸
+#     슬라이드 캔버스 아래까지 그림이 되어 캡션·본문을 덮었고, BBox 밖의 보이지 않는 Form 안 글자가 본문으로 뽑혔다)
+LAYOUT_VERSION = "21"
 SIDE_SHARE = 0.5  # 문단 글자의 이만큼 넘게 쪽 글줄과 다른 방향이면 side_text
 MIN_FONT_SIZE = 1.5  # pt. 이보다 작은 크기는 글자 행렬이 없는 공백 등이라 크기 셈에서 뺀다
 FIGURE_TEXT_SHARE = 0.5  # 문단 상자의 이만큼이 그림 후보 안이면 그림 안 글자다

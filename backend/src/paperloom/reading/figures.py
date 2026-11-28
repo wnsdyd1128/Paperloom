@@ -241,7 +241,8 @@ def form_text_clips(page, pdfium_c) -> dict[int, Box]:
         for index in range(max(pdfium_c.FPDFFormObj_CountObjects(obj.raw), 0)):
             child = pdfium_c.FPDFFormObj_GetObject(obj.raw, index)
             if child and pdfium_c.FPDFPageObj_GetType(child) == pdfium_c.FPDF_PAGEOBJ_TEXT and (clip := _clip_box(child, pdfium_c)) is not None:
-                clips[ctypes.cast(child, ctypes.c_void_p).value] = _transformed(clip, matrix)
+                # 뒤집힌 상자(보이는 곳 없음)는 옮기면 두 경로 사이 틈을 덮는 상자가 되므로 그대로 둔다: 어느 글자 가운데도 그 안에 들지 않는다
+                clips[ctypes.cast(child, ctypes.c_void_p).value] = clip if clip[0] > clip[2] or clip[1] > clip[3] else _transformed(clip, matrix)
     return clips
 
 
@@ -253,21 +254,28 @@ def _transformed(box: Box, matrix) -> Box:
 
 
 def _clip_box(obj, pdfium_c) -> Box | None:
-    """객체에 걸린 잘라내기 경로의 점들을 감싸는 상자(그 객체의 좌표). 없으면 None."""
+    """객체에 걸린 잘라내기의 상자(그 객체의 좌표). 없으면 None. 잘라내기 경로가 여럿이면 보이는 곳은 모든 경로 안이라, 경로마다 점을
+    감싸는 상자의 교집합이다: Form의 /BBox와 그보다 큰 Form 안 잘라내기(캔버스째 넣은 슬라이드)가 함께 남는다(2026-11-29 사용자 논문
+    RT-1 6쪽: 경로들의 합집합 상자를 써서 BBox가 잘라 낸 캔버스 아래 캡션·본문까지 그림이 되었다). 경로들이 겹치지 않으면 보이는
+    곳이 없어 뒤집힌 상자(왼쪽 > 오른쪽 또는 아래 > 위)다."""
     import ctypes
 
     clip = pdfium_c.FPDFPageObj_GetClipPath(obj)
     if not clip:
         return None
-    xs, ys = [], []
+    visible = None
     x, y = ctypes.c_float(), ctypes.c_float()
     for path in range(max(pdfium_c.FPDFClipPath_CountPaths(clip), 0)):
+        xs, ys = [], []
         for index in range(max(pdfium_c.FPDFClipPath_CountPathSegments(clip, path), 0)):
             segment = pdfium_c.FPDFClipPath_GetPathSegment(clip, path, index)
             if segment and pdfium_c.FPDFPathSegment_GetPoint(segment, ctypes.byref(x), ctypes.byref(y)):
                 xs.append(x.value)
                 ys.append(y.value)
-    return (min(xs), min(ys), max(xs), max(ys)) if xs else None
+        if xs:
+            box = (min(xs), min(ys), max(xs), max(ys))
+            visible = box if visible is None else (max(visible[0], box[0]), max(visible[1], box[1]), min(visible[2], box[2]), min(visible[3], box[3]))
+    return visible
 
 
 def _main() -> None:
