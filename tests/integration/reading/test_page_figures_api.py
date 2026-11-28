@@ -105,6 +105,26 @@ def test_a_white_background_covering_a_whole_form_is_not_part_of_the_figure(clie
     assert flags["Initial Setup"] == flags["1st adjust"] == ["in_figure"]
 
 
+def test_a_canvas_form_cropped_by_its_bbox_is_only_the_cropped_part_and_hidden_text_is_not_read(client):
+    """2026-11-29 사용자 알림(RT-1 6쪽 "figure 식별 영역이 이상한데?"): 세로로 긴 슬라이드 캔버스째 넣은 그림은 Form의 /BBox가 그림
+    부분만 보이게 자른다. Form 안의 캔버스 잘라내기가 BBox보다 커서 두 잘라내기 경로가 함께 남는데, 두 경로의 합집합 상자를 써서
+    잘린 캔버스 아래(캡션·본문 자리)까지 그림이 되었고 보이지 않는 Form 안 글자가 본문으로 뽑혔다. 보이는 곳은 경로들의 교집합이다."""
+    generator = load_generator("generate_cropped_canvas_form")
+    assert generator.build_pdf() == (FIXTURE_DIR / "cropped-canvas-form.pdf").read_bytes()
+    version_id = upload(client, "cropped-canvas-form.pdf")
+    figures = client.get(f"/api/v1/versions/{version_id}/pages/0/figures").json()["figures"]
+    left, bottom, right, top = generator.DRAWING
+    width, height = generator.PAGE[2], generator.PAGE[3]
+    assert [figure["source"] for figure in figures] == ["form"]
+    assert figures[0]["box"] == pytest.approx([left / width, 1 - top / height, right / width, 1 - bottom / height], abs=2 / width)
+    while client.app.state.parsing.run_next():
+        pass
+    flags = {block["text"]: block["quality_flags"] for block in client.get(f"/api/v1/versions/{version_id}/pages/0").json()["blocks"]}
+    assert flags[" ".join(generator.BODY)] == flags[generator.CAPTION] == []
+    assert flags["Encoder"] == ["in_figure"]
+    assert not any("HIDDEN" in text or "GHOST" in text for text in flags)  # BBox가 잘라 보이지 않는 글자는 뽑지 않는다
+
+
 @pytest.mark.parametrize("page", GEOMETRY["pages"], ids=lambda page: page["name"])
 def test_geometry_fixture_region_is_the_figure_on_every_page_geometry(client, page):
     # 두 색 사각형(채운 경로 둘)이 회전·CropBox·음수 원점·UserUnit 쪽 모두에서 정본 좌표 그대로 후보가 된다.
