@@ -1,0 +1,495 @@
+/* 프로젝트 목록·프로젝트 화면·논문 넣기 창. 값은 디자인 토큰에서 온다. 머리와 목록은 서재(library.css)의 틀을 쓴다. */
+
+/* — 목록 — */
+.project-create {
+  display: flex;
+  align-items: center;
+  gap: var(--space-2);
+}
+
+.project-create .input {
+  width: 240px;
+}
+
+.project-empty {
+  padding: 0 10px;
+  max-width: 640px;
+}
+
+.project-list {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+  border-top: 1px solid var(--color-divider);
+}
+
+.project-list li {
+  border-bottom: 1px solid var(--color-divider);
+}
+
+.project-row {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto 88px;
+  grid-template-areas:
+    "name count when"
+    "instructions instructions instructions";
+  gap: 2px 16px;
+  align-items: baseline;
+  width: 100%;
+  padding: 12px 10px;
+  border: 0;
+  background: none;
+  color: inherit;
+  text-align: left;
+  cursor: pointer;
+}
+
+.project-row:hover {
+  background: color-mix(in srgb, var(--color-text) 4%, transparent);
+}
+
+.project-name {
+  grid-area: name;
+  overflow: hidden;
+  font-weight: 600;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.project-count {
+  grid-area: count;
+  color: var(--color-neutral-700);
+  font-size: var(--text-sm);
+  font-variant-numeric: tabular-nums;
+}
+
+.project-when {
+  grid-area: when;
+  color: var(--color-neutral-600);
+  font-size: var(--text-xs);
+  text-align: right;
+}
+
+.project-instructions {
+  grid-area: instructions;
+  overflow: hidden;
+  color: var(--color-neutral-600);
+  font-size: var(--text-xs);
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+/* — 프로젝트 화면 — */
+.project-back {
+  margin: 0 0 var(--space-2) 2px;
+}
+
+.project-rename {
+  align-items: center;
+}
+
+.project-rename .input {
+  width: 320px;
+  font-size: var(--text-lg);
+  font-weight: 600;
+}
+
+/* 이름 바꾸기 연필은 제목에 마우스·포커스가 올 때만 */
+.project .shelf-title .btn-icon {
+  align-self: center;
+  width: 28px;
+  height: 28px;
+  color: var(--color-neutral-600);
+  opacity: 0;
+}
+
+.project .shelf-title:hover .btn-icon,
+.project .shelf-title:focus-within .btn-icon {
+  opacity: 1;
+}
+
+.project-delete {
+  color: var(--color-neutral-600);
+}
+
+.project-delete:hover {
+  background: color-mix(in srgb, var(--color-danger) 12%, transparent);
+  color: var(--color-danger);
+}
+
+/* 지침: 제목 아래의 설명 글처럼 둔다. 글이 제목과 같은 줄에서 시작하도록 칸의 안쪽 여백만큼 밖으로 뺀다 */
+.project-instructions-field {
+  max-width: 760px;
+  margin: 0 0 var(--space-6);
+  padding: 0 10px;
+}
+
+.project-instructions-head {
+  display: flex;
+  align-items: baseline;
+  gap: var(--space-3);
+}
+
+.project-instructions-head label {
+  color: var(--color-neutral-600);
+  font-size: var(--text-xs);
+  font-weight: 500;
+}
+
+.project-save-state {
+  color: var(--color-neutral-600);
+  font-size: var(--text-xs);
+}
+
+.project-instructions-field textarea.input {
+  display: block;
+  width: calc(100% + 20px);
+  min-height: 0;
+  margin: 2px -10px 0;
+  line-height: 1.55;
+  resize: none;
+  field-sizing: content;
+}
+
+.project-instructions-field textarea.input:not(:focus-visible) {
+  border-color: transparent;
+  background: transparent;
+}
+
+.project-instructions-field textarea.input:hover:not(:focus-visible) {
+  background: var(--color-surface);
+}
+
+/* 비교표는 다섯 항목을 한눈에 보도록 서재보다 넓게 쓴다. 창이 좁으면 옆으로 밀리고, 논문 열은 왼쪽에 붙는다 */
+.library-main > .shelf.project {
+  max-width: 1440px;
+}
+
+.card-table-wrap {
+  overflow-x: auto;
+  scrollbar-color: var(--color-neutral-400) transparent;
+}
+
+.card-table {
+  min-width: 1080px;
+  table-layout: fixed;
+}
+
+.card-table .col-paper {
+  width: 240px;
+}
+
+.card-table th,
+.card-table td {
+  vertical-align: top;
+}
+
+.card-table thead th {
+  padding: 8px 12px;
+  white-space: nowrap;
+}
+
+.card-table thead .col-paper {
+  padding-left: 10px;
+}
+
+/* 논문 열은 옆으로 밀어도 붙어 있다. 표는 가로 줄 선만 쓴다(DESIGN.md Table) */
+.card-table thead .col-paper,
+.card-table .card-paper {
+  position: sticky;
+  left: 0;
+  z-index: 1;
+  background: var(--color-bg);
+}
+
+/* 줄 전체가 눌리는 것이 아니므로 마우스를 올려도 바탕을 깔지 않는다 */
+.card-table tbody tr:hover {
+  background: none;
+}
+
+/* 줄 머리(th)지만 표 머리 글씨(작고 흐림)가 아니라 본문 글씨로 */
+.card-table .card-paper {
+  padding: 14px 16px 12px 10px;
+  color: var(--color-text);
+  font-size: var(--text-md);
+  font-weight: 400;
+  text-align: left;
+}
+
+.card-paper-title {
+  display: -webkit-box;
+  overflow: hidden;
+  font-weight: 600;
+  line-height: 1.4;
+  text-align: left;
+  text-decoration: none;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 3;
+}
+
+.card-paper-title:hover {
+  text-decoration: underline;
+  text-underline-offset: 3px;
+}
+
+.card-paper .paper-meta {
+  margin: 4px 0 0;
+}
+
+.card-make {
+  padding: 4px 10px;
+  font-size: var(--text-xs);
+}
+
+.card-state {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  font-size: var(--text-xs);
+}
+
+.card-state svg {
+  animation: card-spin 1.2s linear infinite;
+}
+
+@keyframes card-spin {
+  to {
+    transform: rotate(360deg);
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .card-state svg {
+    animation: none;
+  }
+}
+
+.card-error {
+  margin: var(--space-2) 0 0;
+  font-size: var(--text-xs);
+}
+
+/* 펼치기(왼쪽)와 줄 동작(오른쪽, 줄에 마우스·포커스가 올 때만) */
+.card-paper-foot {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 4px 8px;
+  min-height: 28px;
+  margin-top: var(--space-3);
+}
+
+.card-row-tools {
+  display: flex;
+  gap: 2px;
+  margin-left: auto;
+  opacity: 0;
+}
+
+.card-table tr:hover .card-row-tools,
+.card-table tr:focus-within .card-row-tools {
+  opacity: 1;
+}
+
+.card-row-tools .btn-icon {
+  width: 28px;
+  height: 28px;
+  color: var(--color-neutral-600);
+}
+
+.card-remove:hover:not(:disabled) {
+  background: color-mix(in srgb, var(--color-danger) 12%, transparent);
+  color: var(--color-danger);
+}
+
+.card-table .card-cell {
+  padding: 14px 12px 12px;
+  font-size: var(--text-sm);
+  line-height: 1.55;
+}
+
+.card-none {
+  font-size: var(--text-xs);
+}
+
+/* 항목의 줄마다 흐린 점을 매달아 한 칸 안의 줄을 가른다 */
+.card-lines {
+  display: grid;
+  gap: 8px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.card-lines li {
+  position: relative;
+  padding-left: 12px;
+}
+
+.card-lines li::before {
+  content: "";
+  position: absolute;
+  top: calc(0.775em - 2px);
+  left: 1px;
+  width: 4px;
+  height: 4px;
+  border-radius: 50%;
+  background: var(--color-neutral-500);
+}
+
+/* 한 줄은 한 문단이라 글 끝에 쪽 단추가 이어 붙는다 */
+.card-line > .markdown,
+.card-line > .markdown > p {
+  display: inline;
+}
+
+.card-cite {
+  margin-left: 6px;
+  white-space: nowrap;
+}
+
+.card-cite + .card-cite {
+  margin-left: 4px;
+}
+
+/* 접힌 줄은 칸마다 여덟 줄쯤까지 보이고, 넘치는 칸은 끝을 흐린다(펼치기는 논문 열) */
+.card-table tr:not([data-expanded]) .card-lines {
+  max-height: 12em;
+  overflow: hidden;
+}
+
+.card-table tr:not([data-expanded]) .card-cell[data-clipped] .card-lines {
+  mask-image: linear-gradient(to bottom, #000 calc(100% - 3em), transparent);
+}
+
+.card-expand {
+  padding: 4px 6px;
+  font-size: var(--text-xs);
+}
+
+/* 맨 앞이면 글자가 제목과 같은 줄에서 시작하도록 안쪽 여백만큼 당긴다 */
+.card-expand:first-child {
+  margin-left: -6px;
+}
+
+.card-lines .markdown > :first-child {
+  margin-top: 0;
+}
+
+.card-lines .markdown > :last-child {
+  margin-bottom: 0;
+}
+
+/* — 논문 넣기 창 — */
+.add-papers-dialog {
+  display: grid;
+  grid-template-rows: 56px auto minmax(0, 1fr) auto;
+  width: min(640px, 100%);
+  height: min(720px, 100%);
+  overflow: hidden;
+  background: var(--color-bg);
+  color: var(--color-text);
+  border-radius: var(--radius-lg);
+  box-shadow: var(--shadow-lg);
+}
+
+.add-papers-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  padding: 0 var(--space-3) 0 var(--space-6);
+  border-bottom: 1px solid var(--color-divider);
+}
+
+.add-papers-head h2 {
+  margin: 0;
+  font-size: var(--text-lg);
+}
+
+.add-papers-search {
+  display: flex;
+  align-items: center;
+  gap: var(--space-2);
+  padding: var(--space-3) var(--space-6);
+  color: var(--color-neutral-600);
+}
+
+.add-papers-search .input {
+  flex: 1;
+}
+
+.add-papers-body {
+  overflow: auto;
+  padding: 0 var(--space-4) var(--space-3);
+}
+
+.add-papers-body > .muted,
+.add-papers-body > .status {
+  padding: 0 var(--space-2);
+}
+
+.add-papers-list {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.add-paper {
+  display: flex;
+  align-items: flex-start;
+  gap: 10px;
+  padding: 8px;
+  border-radius: var(--radius-md);
+  cursor: pointer;
+}
+
+.add-paper:hover {
+  background: color-mix(in srgb, var(--color-text) 4%, transparent);
+}
+
+.add-paper.is-disabled {
+  cursor: default;
+}
+
+.add-paper input {
+  margin-top: 3px;
+  accent-color: var(--color-text);
+}
+
+.add-paper-text {
+  display: grid;
+  min-width: 0;
+}
+
+.add-paper-title {
+  overflow: hidden;
+  font-weight: 600;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.add-paper.is-disabled .add-paper-title {
+  color: var(--color-neutral-600);
+}
+
+.add-paper-meta {
+  overflow: hidden;
+  color: var(--color-neutral-600);
+  font-size: var(--text-xs);
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.add-papers-foot {
+  display: flex;
+  align-items: center;
+  justify-content: flex-end;
+  gap: var(--space-2);
+  padding: var(--space-3) var(--space-6);
+  border-top: 1px solid var(--color-divider);
+}
+
+.add-papers-foot .muted {
+  margin: 0 auto 0 0;
+  font-size: var(--text-xs);
+}

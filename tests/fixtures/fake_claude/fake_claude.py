@@ -24,6 +24,9 @@
   (2026-10-16 사용자 논문에서 본 모양 `"13.3","13.3":"…"`). 받은 쪽 글은 작업 폴더에 대화 ID로 남긴다.
 - 고쳐 달라는 글("## 앞 답을 읽지 못했습니다", --resume): 그 대화에서 받은 쪽 글로 다시 답한다. 모드 끝이 "-once"면
   (missing-once 등) 처음 답만 그 모드로 틀리고 다시 답할 때는 맞게 답한다. 아니면 다시 답해도 같은 모드다.
+- 논문 카드(글에 "## 카드 (JSON)"): 다섯 항목을 JSON으로 답한다. 목표 줄에 받은 논문 제목과 [근거 1¶1]을, 결과 줄에 마지막
+  근거 번호를 쓴다(쪽 수를 확인한다). 데이터 항목은 긴 줄 셋을 더해 비교표 칸을 넘친다(접기·펼치기 확인용). FAKE_CLAUDE_CARD가 text면 JSON이 아닌 글로, long이면 한도를 넘는 줄로 답한다. "-once"는
+  번역과 같다(고쳐 달라는 글 "## 카드 답을 읽지 못했습니다"에는 맞게 답한다).
 """
 
 import base64
@@ -218,6 +221,13 @@ def main() -> int:
     if "## 앞 답을 읽지 못했습니다" in texts[-1]:
         with open(f"fake-translation-{session}.txt", encoding="utf-8") as saved:
             return translate(saved.read(), session, repair=True)
+    if "## 카드 (JSON)" in texts[-1]:
+        with open(f"fake-card-{session}.txt", "w", encoding="utf-8") as saved:
+            saved.write(texts[-1])
+        return card(texts[-1], session)
+    if "## 카드 답을 읽지 못했습니다" in texts[-1]:
+        with open(f"fake-card-{session}.txt", encoding="utf-8") as saved:
+            return card(saved.read(), session, repair=True)
     answer = (
         f"**가짜 답**입니다. 근거를 봤고 [근거 1] 이미지 {images}개를 받았습니다. 참고문헌 [12]는 근거가 아닙니다.\n\n"
         f"- 근거 글 {len(texts)}개\n- 수식 $C_i \\le T_i$\n- 식 번호 $S = A_i \\tag{{1.4}}$\n\n질문: {question}"
@@ -288,6 +298,31 @@ def translate(text: str, session: str, repair: bool = False) -> int:
     emit({"type": "stream_event", "event": {"type": "content_block_delta", "delta": {"type": "text_delta", "text": result}}})
     emit({"type": "assistant", "uuid": str(uuid.uuid4()), "session_id": session, "message": {"role": "assistant", "content": [{"type": "text", "text": result}]}})
     # 실제 CLI의 result처럼 모델 호출 시간과 토큰 사용량을 준다(값은 고정)
+    usage = {"input_tokens": 3, "cache_creation_input_tokens": 1200, "cache_read_input_tokens": 800, "output_tokens": 50}
+    emit({"type": "result", "subtype": "success", "is_error": False, "result": result, "session_id": session, "duration_api_ms": 1234, "usage": usage})
+    return 0
+
+
+def card(text: str, session: str, repair: bool = False) -> int:
+    """논문 카드 차례: 다섯 항목을 JSON 객체 하나로 답한다. repair는 고쳐 달라는 글에 다시 답하는 차례다."""
+    time.sleep(float(os.environ.get("FAKE_CLAUDE_SLOW", "0")))
+    headings = re.findall(r"^### \[근거 (\d+)\] 논문 본문 · (.+) · \d+쪽", text, re.MULTILINE)
+    title = headings[0][1] if headings else "제목 없음"
+    last = headings[-1][0] if headings else "1"
+    mode = os.environ.get("FAKE_CLAUDE_CARD", "ok")
+    if mode.endswith("-once"):
+        mode = "ok" if repair else mode.removesuffix("-once")
+    answer = {
+        "goal": [f"{title}의 목표 [근거 1¶1]"],
+        "method": ["가짜 기법 [근거 1¶2]", "둘째 기법 줄"],
+        "data": [f"가짜 데이터 $n = 3$ [근거 {last}]", *(f"긴 데이터 줄 {index}: " + "벤치마크와 실험 환경 설명 " * 8 for index in (1, 2, 3))],
+        "results": [f"가짜 결과, 근거 {len(headings)}개를 받음 [근거 {last}¶1]"],
+        "limitations": [],
+    }
+    if mode == "long":
+        answer["goal"] = ["길다 " * 400]
+    result = "카드를 만들었습니다." if mode == "text" else json.dumps(answer, ensure_ascii=False)
+    emit({"type": "assistant", "uuid": str(uuid.uuid4()), "session_id": session, "message": {"role": "assistant", "content": [{"type": "text", "text": result}]}})
     usage = {"input_tokens": 3, "cache_creation_input_tokens": 1200, "cache_read_input_tokens": 800, "output_tokens": 50}
     emit({"type": "result", "subtype": "success", "is_error": False, "result": result, "session_id": session, "duration_api_ms": 1234, "usage": usage})
     return 0

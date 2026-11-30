@@ -152,10 +152,13 @@ def delete_paper(connection: sqlite3.Connection, paper_id: str) -> list[str] | N
     """논문과 그 논문의 모든 기록을 지우고 원본 파일 자리(storage_ref)를 돌려준다. 논문이 없으면 None (2026-10-05 서재 지우기).
     외래 키가 연쇄 삭제를 하지 않으므로 다른 모듈의 표도 여기서 딸린 것부터 지운다: 문맥(출처에 그 논문이 든 packet)과
     그 답변(질문에 붙인 이미지 포함)·예전 공유 허락, 대화·대화 이름, 원문 위치와 주석, 쪽 번역, 추출한 본문(검색 색인은 트리거가 지운다)·추출 작업,
-    태그(다른 논문에 없는 태그는 함께). 본문 추출 중(RUNNING)인지는 호출자가 먼저 본다."""
+    태그(다른 논문에 없는 태그는 함께), 논문 카드(카드가 packet을 가리키므로 packet보다 먼저)와 프로젝트에 든 자리(프로젝트는 남는다).
+    본문 추출 중(RUNNING)인지는 호출자가 먼저 본다."""
     if connection.execute("SELECT 1 FROM papers WHERE paper_id = ? AND owner_id = ?", (paper_id, LOCAL_OWNER_ID)).fetchone() is None:
         return None
     versions = connection.execute("SELECT version_id, storage_ref FROM source_versions WHERE paper_id = ?", (paper_id,)).fetchall()
+    connection.execute("DELETE FROM paper_cards WHERE version_id IN (SELECT version_id FROM source_versions WHERE paper_id = ?)", (paper_id,))
+    connection.execute("DELETE FROM project_papers WHERE paper_id = ?", (paper_id,))
     packets = [
         row["packet_id"]
         for row in connection.execute(

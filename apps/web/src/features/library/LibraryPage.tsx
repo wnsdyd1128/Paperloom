@@ -272,7 +272,7 @@ type RowProps = Readonly<{
 /** 지우기 전에 묻는 말. 함께 지워지는 기록을 알린다 */
 function deleteQuestion(paper: Paper): string {
   const counts = [paper.annotation_count && `주석 ${paper.annotation_count}개`, paper.conversation_count && `대화 ${paper.conversation_count}개`].filter(Boolean);
-  const records = ["원본 PDF와 본문", ...counts, "하이라이트·쪽 번역"].join(", ");
+  const records = ["원본 PDF와 본문", ...counts, "하이라이트·쪽 번역·카드"].join(", ");
   return `"${paper.title}" 논문을 지울까요?\n\n${records}이 모두 지워지며 되돌릴 수 없습니다.`;
 }
 

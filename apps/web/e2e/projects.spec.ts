@@ -1,0 +1,127 @@
+/**
+ * 프로젝트 (2026-11-29 사용자 요청: Claude 프로젝트처럼 서재의 논문을 묶고, 논문마다 목표·기법을 정리한 카드를 나란히 본다).
+ * 만들기 → 논문 넣기 창 → 카드 만들기(가짜 Claude Code CLI) → 근거 칩으로 원문 열기 → 지침·이름 → 논문 빼기 → 프로젝트 지우기.
+ * E2E 데이터 폴더는 실행 사이에 남으므로 프로젝트 이름에 실행마다 다른 꼬리를 붙이고, 카드는 이미 있으면 다시 만든다.
+ */
+import { readFileSync } from "node:fs";
+
+import { expect, type Page, test } from "@playwright/test";
+
+import { fakeRuns, FIXTURE_DIR, uploadPdf } from "./fixture";
+
+const pdf = (name: string) => readFileSync(new URL(name, FIXTURE_DIR));
+
+/** 본문 추출이 끝날 때까지 기다린다(카드는 본문을 읽을 수 있는 논문만 만든다) */
+async function extracted(page: Page, paperId: string) {
+  await expect
+    .poll(async () => (await (await page.request.get(`/api/v1/papers/${paperId}`)).json()).current_version.status, { timeout: 60_000 })
+    .toMatch(/^(INDEXED|PARTIAL)$/);
+}
+
+test("프로젝트: 만들고, 서재의 논문을 넣고, 카드를 만들어 근거로 원문을 열고, 지침·이름을 바꾸고, 논문을 빼고, 지운다", async ({ page }, testInfo) => {
+  test.skip(testInfo.project.name !== "dpr-1", "프로젝트 화면은 DPR과 무관하다");
+  const digital = await uploadPdf(page, pdf("text-digital.pdf"), "text-digital.pdf");
+  const mixed = await uploadPdf(page, pdf("text-mixed.pdf"), "text-mixed.pdf");
+  await extracted(page, digital.paperId);
+  await extracted(page, mixed.paperId);
+  const name = `E2E 프로젝트 ${Date.now()}`;
+
+  // 1) 머리의 "프로젝트"에서 이름을 적어 만들면 그 프로젝트가 열린다
+  await page.goto("/");
+  await page.getByRole("navigation", { name: "화면" }).getByRole("button", { name: "프로젝트" }).click();
+  await expect(page).toHaveURL(/\/projects$/);
+  await page.getByLabel("새 프로젝트 이름").fill(name);
+  await page.getByRole("button", { name: "만들기" }).click();
+  await expect(page).toHaveURL(/\/projects\/[0-9a-f-]+$/);
+  const projectId = page.url().split("/projects/")[1];
+  await expect(page.getByRole("heading", { name })).toBeVisible();
+  await expect(page.getByText("아직 넣은 논문이 없습니다.")).toBeVisible();
+
+  // 2) 논문 넣기 창: 거르고 두 편을 골라 넣으면 넣은 차례로 비교표에 줄이 생긴다
+  await page.getByRole("button", { name: "논문 넣기" }).click();
+  const dialog = page.getByRole("dialog", { name: "논문 넣기" });
+  await dialog.getByLabel("넣을 논문 찾기").fill("fixture digital");
+  await expect(dialog.locator(`li[data-paper-id="${mixed.paperId}"]`)).toHaveCount(0);
+  await dialog.locator(`li[data-paper-id="${digital.paperId}"] input`).check();
+  await dialog.getByLabel("넣을 논문 찾기").fill("");
+  await dialog.locator(`li[data-paper-id="${mixed.paperId}"] input`).check();
+  await dialog.getByRole("button", { name: "2편 넣기" }).click();
+  await expect(dialog).toHaveCount(0);
+  const rows = page.locator(".card-table tbody tr");
+  await expect(rows).toHaveCount(2);
+  expect(await rows.evaluateAll((items) => items.map((item) => item.getAttribute("data-paper-id")))).toEqual([digital.paperId, mixed.paperId]);
+  await expect(page.locator(".shelf-count").first()).toHaveText("2편");
+  // 다시 열면 이미 든 논문은 고른 채로 막혀 있다
+  await page.getByRole("button", { name: "논문 넣기" }).click();
+  await expect(dialog.locator(`li[data-paper-id="${digital.paperId}"] input`)).toBeChecked();
+  await expect(dialog.locator(`li[data-paper-id="${digital.paperId}"] input`)).toBeDisabled();
+  await page.keyboard.press("Escape");
+  await expect(dialog).toHaveCount(0);
+
+  // 3) 카드 만들기(데이터 폴더에 카드가 남았으면 다시 만들기): 가짜 CLI가 논문 본문을 받아 다섯 항목을 준다
+  const digitalRow = page.locator(`tr[data-paper-id="${digital.paperId}"]`);
+  const before = fakeRuns().length;
+  await digitalRow.getByRole("button", { name: /카드 (다시 )?만들기$/ }).click();
+  await expect(digitalRow.locator('td[data-field="goal"]')).toContainText("의 목표", { timeout: 30_000 });
+  await expect(digitalRow.locator('td[data-field="method"] li')).toHaveCount(2);
+  await expect(digitalRow.locator('td[data-field="limitations"]')).toHaveText("찾지 못함");
+  await expect(digitalRow.getByRole("button", { name: /카드 다시 만들기$/ })).toBeVisible();
+  const runs = fakeRuns().slice(before);
+  expect(runs).toHaveLength(1);
+  expect(runs[0].system_prompt).toContain("여러 논문을 나란히 견주도록");
+  expect(runs[0].message.message.content.map((block) => block.text ?? "").join("")).toContain("## 카드 (JSON)");
+
+  // 칸은 몇 줄까지만 보인다: 넘치는 칸(가짜 CLI의 긴 데이터 줄)이 있으면 논문 열의 펼치기로 그 줄을 모두 펼치고 다시 접는다
+  const data = digitalRow.locator('td[data-field="data"]');
+  const height = () => data.locator(".card-lines").evaluate((list) => Math.round(list.getBoundingClientRect().height));
+  await expect(data).toHaveAttribute("data-clipped", "true");
+  await expect(digitalRow.locator('td[data-field="goal"]')).not.toHaveAttribute("data-clipped");
+  const folded = await height();
+  await digitalRow.getByRole("button", { name: "펼치기" }).click();
+  await expect(digitalRow.getByRole("button", { name: "접기" })).toHaveAttribute("aria-expanded", "true");
+  expect(await height()).toBeGreaterThan(folded + 20);
+  await digitalRow.getByRole("button", { name: "접기" }).click();
+  await expect.poll(height).toBe(folded);
+  await expect(page.locator(`tr[data-paper-id="${mixed.paperId}"]`).getByRole("button", { name: "펼치기" })).toHaveCount(0); // 카드가 없는 줄
+
+  // 4) 칸의 근거 칩을 누르면 그 논문의 그 문단을 연다
+  await digitalRow.locator('td[data-field="goal"] .cite-chip').first().click();
+  await expect(page).toHaveURL(new RegExp(`/reader/${digital.paperId}\\?version=${digital.versionId}&page=1&block=`));
+  await page.goBack();
+  await expect(page).toHaveURL(new RegExp(`/projects/${projectId}$`));
+  await expect(digitalRow.locator('td[data-field="goal"]')).toContainText("의 목표"); // 카드는 저장되어 있다
+
+  // 5) 지침은 칸을 떠나면 저장되고 새로고침해도 남는다
+  const instructions = page.getByLabel("지침");
+  await instructions.fill("캐시 간섭을 줄이는 기법 비교");
+  await page.getByRole("heading", { name }).click();
+  await expect(page.getByText("저장했습니다")).toBeVisible();
+  await page.reload();
+  await expect(page.getByLabel("지침")).toHaveValue("캐시 간섭을 줄이는 기법 비교");
+
+  // 6) 이름 바꾸기: 같은 이름(대소문자 무시)의 프로젝트가 있으면 알린다
+  const other = `${name} 다른`;
+  const created = await page.request.post("/api/v1/projects", { data: { name: other } });
+  expect(created.status()).toBe(201);
+  await page.getByRole("button", { name: "프로젝트 이름 바꾸기" }).click();
+  await page.getByLabel("프로젝트 이름").fill(other.toUpperCase());
+  await page.getByLabel("프로젝트 이름").press("Enter");
+  await expect(page.getByRole("alert")).toHaveText("같은 이름의 프로젝트가 있습니다.");
+  await page.getByLabel("프로젝트 이름").fill(`${name} 고침`);
+  await page.getByLabel("프로젝트 이름").press("Enter");
+  await expect(page.getByRole("heading", { name: `${name} 고침` })).toBeVisible();
+  expect((await page.request.delete(`/api/v1/projects/${(await created.json()).project_id}`)).status()).toBe(204);
+
+  // 7) 프로젝트에서 빼도 서재에는 남는다
+  await page.locator(`tr[data-paper-id="${mixed.paperId}"]`).getByRole("button", { name: /프로젝트에서 빼기$/ }).click();
+  await expect(rows).toHaveCount(1);
+  expect((await page.request.get(`/api/v1/papers/${mixed.paperId}`)).status()).toBe(200);
+
+  // 8) 프로젝트 지우기: 묻고 지운 뒤 목록으로 간다. 논문과 카드는 남는다
+  page.once("dialog", (question) => void question.accept());
+  await page.getByRole("button", { name: "프로젝트 지우기" }).click();
+  await expect(page).toHaveURL(/\/projects$/);
+  await expect(page.locator(`li[data-project-id="${projectId}"]`)).toHaveCount(0);
+  expect((await page.request.get(`/api/v1/projects/${projectId}`)).status()).toBe(404);
+  expect((await page.request.get(`/api/v1/versions/${digital.versionId}/card`)).status()).toBe(200);
+});

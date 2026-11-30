@@ -1,5 +1,5 @@
 /**
- * 서재·답변 화면의 틀 (U6, 시안 Library): 머리(로고, 서재/답변/설정, Claude Code 상태, 제목 검색, PDF 등록)와
+ * 서재·프로젝트·답변 화면의 틀 (U6, 시안 Library): 머리(로고, 서재/프로젝트/답변/설정, Claude Code 상태, 제목 검색, PDF 등록)와
  * 화면 어디에나 PDF를 끌어다 놓는 받침. 제목 검색은 서재 표를 거르고 찾은 낱말을 표시한다(D1: 검색 패널을 뺐다).
  * 검색 대상을 저자로 바꾸면 저자 이름으로 찾는다. 서재에서 Ctrl+F(Mac은 Cmd+F)는 브라우저 찾기 대신 검색 칸으로 간다
  * (2026-11-25 사용자 요청).
@@ -18,6 +18,8 @@ import { BundlesPage } from "../export/BundlesPage";
 import { ExportDialog } from "../export/ExportDialog";
 import { wikiExportShown } from "../export/draft";
 import { useOutbox } from "../export/useOutbox";
+import { ProjectPage } from "../projects/ProjectPage";
+import { ProjectsPage } from "../projects/ProjectsPage";
 import { navigationKeyAction } from "../reader/navigationKeys";
 import { search, type SnippetPart } from "../search/api";
 import { SettingsDialog } from "../settings/SettingsDialog";
@@ -44,17 +46,21 @@ type Search =
   | Readonly<{ kind: "authors"; query: string }>
   | Readonly<{ kind: "failed"; message: string }>;
 
-type View = "library" | "answers" | "bundles";
+type View = "library" | "projects" | "answers" | "bundles";
 
 type Props = Readonly<{
   view: View;
+  /** 프로젝트 화면(view projects)에서 연 프로젝트. 없으면 프로젝트 목록 */
+  projectId: string | null;
   onView: (view: View) => void;
+  /** 프로젝트를 연다. null이면 프로젝트 목록으로 */
+  onOpenProject: (projectId: string | null) => void;
   onOpenPaper: (paper: Paper) => void;
   onOpenConversation: (conversation: Conversation) => void;
   onOpenCitation: (citation: Citation) => void;
 }>;
 
-export function LibraryShell({ view, onView, onOpenPaper, onOpenConversation, onOpenCitation }: Props) {
+export function LibraryShell({ view, projectId, onView, onOpenProject, onOpenPaper, onOpenConversation, onOpenCitation }: Props) {
   const library = useLibrary(onOpenPaper);
   const bridge = useBridge();
   const outbox = useOutbox();
@@ -149,6 +155,9 @@ export function LibraryShell({ view, onView, onOpenPaper, onOpenConversation, on
           <button type="button" aria-current={shown === "library" ? "page" : undefined} onClick={() => onView("library")}>
             서재
           </button>
+          <button type="button" aria-current={view === "projects" ? "page" : undefined} onClick={() => (projectId ? onOpenProject(null) : onView("projects"))}>
+            프로젝트
+          </button>
           <button type="button" aria-current={view === "answers" ? "page" : undefined} onClick={() => onView("answers")}>
             답변
           </button>
@@ -232,6 +241,19 @@ export function LibraryShell({ view, onView, onOpenPaper, onOpenConversation, on
             onExport={setExporting}
           />
         )}
+        {shown === "projects" &&
+          (projectId ? (
+            <ProjectPage
+              key={projectId}
+              projectId={projectId}
+              bridge={bridge}
+              onBack={() => onOpenProject(null)}
+              onOpenPaper={onOpenPaper}
+              onOpenCitation={onOpenCitation}
+            />
+          ) : (
+            <ProjectsPage onOpen={onOpenProject} />
+          ))}
         {shown === "answers" && <ConversationsPage onOpen={onOpenConversation} onOpenCitation={onOpenCitation} />}
         {shown === "bundles" && <BundlesPage />}
       </main>

@@ -17,6 +17,9 @@
   번역을 JSON으로 받아 검사한 뒤 Core에 저장한다(읽지 못한 답은 같은 대화에 한 번 고쳐 달라고 한다). 저장된 쪽은 다시
   실행하지 않는다(다시 번역은 force). 대화와 같은
   자물쇠로 한 번에 한 차례다(UI_PLAN D3·D10, ADR 0003).
+- 논문 카드(2026-11-29 사용자 요청, `POST /paper-card`): 받는 것은 버전 ID뿐이다. 그 판본의 논문 본문 packet을 Core에서 만들어
+  보내고, 다섯 항목을 JSON으로 받아 검사한 뒤 Core에 저장한다(읽지 못한 답은 같은 대화에 한 번 고쳐 달라고 한다). 저장된 카드는
+  다시 실행하지 않는다(다시 만들기는 force). 대화·쪽 번역과 따로 한 번에 한 차례다.
 - 로그에는 packet ID·결과·시간(쪽 번역은 실행마다 걸린 시간·글자 수·토큰 수)만 남기고 질문·답은 남기지 않는다(IMPL §15).
 """
 
@@ -41,6 +44,8 @@ from paperloom.answers.models import MAX_CHAT_IMAGES, MAX_PROMPT_CHARS, UUID_PAT
 from paperloom.integrations.claude_code.attachments import MAX_FIGURE_IMAGES, attachment_note, figure_refs, image_block
 from paperloom.integrations.claude_code.cli import RUN_TIMEOUT_SECONDS, ClaudeCli, ClaudeNotReady
 from paperloom.integrations.claude_code.core import CoreClient, CoreRefused, CoreUnavailable
+from paperloom.integrations.claude_code.paper_card import CARD_PROMPT, CARD_QUESTION, BadCard, card_request, parse_card
+from paperloom.integrations.claude_code.paper_card import repair_request as card_repair_request
 from paperloom.integrations.claude_code.page_translation import (
     TRANSLATION_PROMPT,
     BadTranslation,
@@ -62,6 +67,7 @@ DEFAULT_MODEL = "sonnet"
 # 생각의 깊이(--effort, 2026-10-04 사용자 요청): 대화는 깊게, 쪽 번역은 빠르게. 넘기지 않으면 medium이었다
 CHAT_EFFORT = "high"
 TRANSLATION_EFFORT = "low"
+CARD_EFFORT = "medium"  # 논문 카드: 논문 한 편을 읽고 고르는 일이라 번역보다 깊게, 대화보다 빠르게
 MAX_FIGURES = 60  # 대화 첫 메시지에 알리는 번호 붙은 그림 수(_figure_list)
 # 동시에 띄운 Claude Code들이 로그인 토큰 갱신에 겹치면, 갱신하지 못한 실행은 몇 초 기다린 뒤 이 글로 끝난다(2026-10-13 기록:
 # 묶음 하나가 이렇게 끝나 나머지를 멈추면 갱신하던 실행도 끊겨 1분 가까이 다시 번역해도 모두 실패했다). 그 묶음은 쪽 실패로
@@ -111,6 +117,13 @@ class TranslatePageIn(BaseModel):
     split: bool = False
 
 
+class PaperCardIn(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    version_id: str = Field(min_length=1, max_length=100)
+    force: bool = False  # 저장된 카드가 있어도 다시 만든다(다시 만들기 단추)
+
+
 class CancelIn(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
@@ -123,6 +136,7 @@ def build_app(cli: ClaudeCli, core: CoreClient, origins: set[str], port: int) ->
     # 대화와 쪽 번역은 따로 한 차례씩이다(2026-10-03 사용자 결정: 번역 중에도 대화는 바로 답한다)
     busy = threading.Lock()  # 대화
     translating = threading.Lock()  # 쪽 번역
+    carding = threading.Lock()  # 논문 카드
     running = _Running()  # 지금 실행 중인 차례들(중단용)
     informed: set[str] = set()  # 그림 목록을 보낸 대화(_content)
     shown: dict[str, set[tuple[str, str]]] = {}  # 대화마다 원본 그림을 붙인 (판본, 그림 번호)(_content)
@@ -271,6 +285,49 @@ def build_app(cli: ClaudeCli, core: CoreClient, origins: set[str], port: int) ->
                 body.version_id, body.page_index, body.force, body.split, groups, chars, sentences, outcome, time.monotonic() - started,
             )
 
+    @app.post("/paper-card")
+    def paper_card(body: PaperCardIn):
+        """판본 하나의 카드를 만들어 Core에 저장하고 그 카드를 돌려준다({card, cached}). 이미 저장된 카드면 실행하지 않는다."""
+        try:
+            cli.check_ready()
+        except ClaudeNotReady as not_ready:
+            return _error(503, not_ready.code, not_ready.message)
+        try:
+            preferences = _preferences(core)
+            if not body.force and (saved := core.paper_card(body.version_id)) is not None:
+                return {"card": saved, "cached": True}
+        except CoreUnavailable:
+            return _error(503, "PAPERLOOM_NOT_RUNNING", "이 컴퓨터의 Paperloom에 연결할 수 없습니다.")
+        except CoreRefused as refused:
+            return _error(refused.status, refused.code, refused.message)
+        if not carding.acquire(blocking=False):
+            return _error(409, "BUSY", "다른 논문의 카드를 만드는 중입니다. 끝난 뒤 다시 만드세요.")
+        started, outcome = time.monotonic(), "error"
+        try:
+            packet = core.create_packet({"intent": "summarize", "question": CARD_QUESTION, "scope": "paper", "version_id": body.version_id})
+            if not any(item["role"] == "paper_text" for item in packet["evidence"]):
+                outcome = "no_text"
+                return _error(422, "NO_TEXT", "이 논문에서 읽은 본문이 없어 카드를 만들 수 없습니다(본문 추출 전이거나 글자 층이 없음).")
+            text = core.markdown(packet["packet_id"])
+            core.hand_off(packet["packet_id"])
+            model = preferences.get("default_model") or DEFAULT_MODEL  # 쪽 번역과 같이 설정의 기본 모델(D9)
+            fields = _card_fields(cli, card_request(text), model, personalization(preferences, "summarize"))
+            card = core.save_paper_card(body.version_id, packet["packet_id"], model, preferences.get("answer_language") or "ko", fields)
+            outcome = "ok"
+            return {"card": card, "cached": False}
+        except _ClaudeFailed as failed:
+            return _error(502, "CLAUDE_FAILED", failed.message or "Claude Code가 카드를 만들지 못했습니다.")
+        except BadCard:
+            outcome = "bad_card"
+            return _error(502, "BAD_CARD", "Claude의 카드 응답을 읽지 못했습니다(JSON 아님·항목 틀림). 다시 만드세요.")
+        except CoreUnavailable:
+            return _error(503, "PAPERLOOM_NOT_RUNNING", "이 컴퓨터의 Paperloom에 연결할 수 없습니다.")
+        except CoreRefused as refused:
+            return _error(refused.status, refused.code, refused.message)
+        finally:
+            carding.release()
+            log.info("논문 카드 version=%s 다시=%s 결과=%s %.1f초", body.version_id, body.force, outcome, time.monotonic() - started)
+
     @app.post("/cancel")
     def cancel(body: CancelIn):
         """실행 ID가 지금 실행 중인 차례면 중단한다. 다른 실행·끝난 실행은 404다."""
@@ -348,6 +405,29 @@ def _translate_groups(
             cancel.set()  # 아직 도는 묶음을 멈춘다
             raise failed
         return [block for future in futures for block in future.result()]
+
+
+def _card_fields(cli: ClaudeCli, request: str, model: str, system_extra: str) -> dict:
+    """카드 한 차례를 실행해 항목을 받는다. 답을 읽지 못하면 같은 대화에 무엇이 틀렸는지 알려 한 번만 다시 받는다. 로그인 토큰
+    갱신이 다른 실행(쪽 번역 묶음)과 겹쳐 끝나면 다시 만들라고 알린다."""
+
+    def ask(text: str, resume: str | None) -> dict:
+        run = cli.run([{"type": "text", "text": text}], resume=resume, model=model, system_prompt=CARD_PROMPT, system_extra=system_extra, effort=CARD_EFFORT)
+        result = [event for event in run if event["type"] == "result"][-1]
+        if _refresh_race(result):
+            raise _ClaudeFailed("Claude Code가 로그인 토큰을 갱신하지 못했습니다(다른 Claude Code 실행과 겹침). 1분쯤 뒤 다시 만드세요.")
+        if result["is_error"]:
+            raise _ClaudeFailed(result["error"])
+        return result
+
+    result = ask(request, None)
+    try:
+        return parse_card(result["text"])
+    except BadCard as bad:
+        if not result["session_id"]:
+            raise
+        log.info("논문 카드 답을 읽지 못해 같은 대화에 다시 묻는다")
+        return parse_card(ask(card_repair_request(str(bad)), result["session_id"])["text"])
 
 
 def _next_page_start(core: CoreClient, version_id: str, page_index: int) -> str | None:

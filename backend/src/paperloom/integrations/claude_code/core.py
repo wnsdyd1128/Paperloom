@@ -87,6 +87,27 @@ class CoreClient:
     def _translation_path(version_id: str, page_index: int, language: str) -> str:
         return f"/api/v1/versions/{quote(version_id, safe='')}/pages/{page_index}/translations/{quote(language, safe='')}"
 
+    def create_packet(self, body: dict) -> dict:
+        """문맥 만들기 (논문 카드가 논문 본문 범위로 만든다)."""
+        return json.loads(self._request("POST", "/api/v1/context-packets", body))
+
+    def paper_card(self, version_id: str) -> dict | None:
+        """저장된 논문 카드. 만들지 않았으면 None."""
+        try:
+            return json.loads(self._request("GET", self._card_path(version_id)))
+        except CoreRefused as refused:
+            if refused.code == "NO_CARD":
+                return None
+            raise
+
+    def save_paper_card(self, version_id: str, packet_id: str, model: str | None, language: str, fields: dict) -> dict:
+        body = {"packet_id": packet_id, "model": model, "language": language, "fields": fields}
+        return json.loads(self._request("PUT", self._card_path(version_id), body))
+
+    @staticmethod
+    def _card_path(version_id: str) -> str:
+        return f"/api/v1/versions/{quote(version_id, safe='')}/card"
+
     def session_answers(self, session_id: str) -> list[dict]:
         """이 브리지가 저장한(claude_code) 그 대화의 답변들."""
         query = urllib.parse.urlencode({"session_id": session_id, "origin": "claude_code", "limit": 200})

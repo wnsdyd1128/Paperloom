@@ -33,6 +33,8 @@ from paperloom.evidence_bundles.routes import build_router as build_evidence_bun
 from paperloom.evidence_bundles.service import EvidenceBundleService
 from paperloom.infrastructure.database.sqlite import migrate
 from paperloom.infrastructure.files.source_store import SourceStore
+from paperloom.paper_cards.routes import build_router as build_paper_cards_router
+from paperloom.paper_cards.service import CardService
 from paperloom.pdf_export.routes import build_router as build_pdf_export_router
 from paperloom.pdf_export.service import PdfExportService
 from paperloom.reading.routes import build_router as build_reading_router
@@ -41,6 +43,8 @@ from paperloom.retrieval.routes import build_router as build_retrieval_router
 from paperloom.retrieval.service import SearchService
 from paperloom.preferences.routes import build_router as build_preferences_router
 from paperloom.preferences.service import PreferenceService
+from paperloom.projects.routes import build_router as build_projects_router
+from paperloom.projects.service import ProjectService
 from paperloom.threads.routes import build_router as build_threads_router
 from paperloom.threads.service import ThreadService
 from paperloom.translation.routes import build_router as build_translation_router
@@ -132,6 +136,8 @@ def create_app(settings: Settings, upload_limits: UploadLimits = UploadLimits())
     app.include_router(build_evidence_bundles_router(EvidenceBundleService(db_path, anchors, answers, outbox), keys))
     app.include_router(build_threads_router(ThreadService(db_path)))
     app.include_router(build_translation_router(TranslationService(db_path)))
+    app.include_router(build_projects_router(ProjectService(db_path), keys))
+    app.include_router(build_paper_cards_router(CardService(db_path)))
     app.include_router(build_artifacts_router(ArtifactStore(data_dir / "artifacts", settings.artifacts.shown_dir), answers))
 
     # API 라우트를 먼저 등록해야 정적 파일 mount가 /api 경로를 가리지 않는다.
@@ -146,6 +152,11 @@ def create_app(settings: Settings, upload_limits: UploadLimits = UploadLimits())
         app.get("/", include_in_schema=False)(index_page)
         app.get("/answers", include_in_schema=False)(index_page)
         app.get("/bundles", include_in_schema=False)(index_page)
+        app.get("/projects", include_in_schema=False)(index_page)
+
+        @app.get("/projects/{project_id}", include_in_schema=False)
+        def project_page(project_id: str) -> FileResponse:
+            return index_page()
 
         @app.get("/reader/{path:path}", include_in_schema=False)
         def reader_page(path: str) -> FileResponse:

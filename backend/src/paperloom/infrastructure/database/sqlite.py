@@ -356,9 +356,39 @@ _SCHEMA_V20 = """
 ALTER TABLE papers ADD COLUMN metadata_lookup TEXT;
 """
 
+# 프로젝트와 논문 카드 (2026-11-29 사용자 요청: Claude 프로젝트처럼 논문을 묶고, 논문마다 목표·기법을 정리해 나란히 본다).
+# 논문은 여러 프로젝트에 들 수 있다. 카드는 판본마다 하나이고 어느 프로젝트에서나 같은 카드다. 카드 글의 [근거 n¶m]은 카드를
+# 뽑은 packet(그 판본의 논문 본문)의 근거로 푼다.
+_SCHEMA_V21 = """
+CREATE TABLE projects (
+    project_id   TEXT PRIMARY KEY,
+    owner_id     TEXT NOT NULL,
+    name         TEXT NOT NULL COLLATE NOCASE,
+    instructions TEXT NOT NULL,
+    created_at   TEXT NOT NULL,
+    updated_at   TEXT NOT NULL,
+    UNIQUE (owner_id, name)
+);
+CREATE TABLE project_papers (
+    project_id TEXT NOT NULL REFERENCES projects (project_id),
+    paper_id   TEXT NOT NULL REFERENCES papers (paper_id),
+    added_at   TEXT NOT NULL,
+    PRIMARY KEY (project_id, paper_id)
+);
+CREATE INDEX project_papers_by_paper ON project_papers (paper_id);
+CREATE TABLE paper_cards (
+    version_id  TEXT PRIMARY KEY REFERENCES source_versions (version_id),
+    packet_id   TEXT NOT NULL REFERENCES context_packets (packet_id),
+    language    TEXT NOT NULL,
+    model       TEXT,
+    fields_json TEXT NOT NULL,
+    created_at  TEXT NOT NULL
+);
+"""
+
 MIGRATIONS = [
     _SCHEMA_V1, _SCHEMA_V2, _SCHEMA_V3, _SCHEMA_V4, _SCHEMA_V5, _SCHEMA_V6, _SCHEMA_V7, _SCHEMA_V8, _SCHEMA_V9, _SCHEMA_V10, _SCHEMA_V11,
-    _SCHEMA_V12, _SCHEMA_V13, _SCHEMA_V14, _SCHEMA_V15, _SCHEMA_V16, _SCHEMA_V17, _SCHEMA_V18, _SCHEMA_V19, _SCHEMA_V20,
+    _SCHEMA_V12, _SCHEMA_V13, _SCHEMA_V14, _SCHEMA_V15, _SCHEMA_V16, _SCHEMA_V17, _SCHEMA_V18, _SCHEMA_V19, _SCHEMA_V20, _SCHEMA_V21,
 ]
 
 
