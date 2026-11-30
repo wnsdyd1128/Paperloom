@@ -16,6 +16,7 @@ def build_router(service: ProjectService, keys: IdempotencyStore) -> APIRouter:
 
     @router.get("/projects", summary="프로젝트 목록")
     def list_projects() -> ProjectList:
+        """최근에 바꾼(이름·지침·논문) 프로젝트부터. 논문은 수만 준다."""
         return ProjectList(projects=service.summaries())
 
     @router.post("/projects", status_code=201, response_model=ProjectOut, summary="프로젝트 만들기", responses=errors("PROJECT_EXISTS", *IDEMPOTENT))
@@ -30,6 +31,7 @@ def build_router(service: ProjectService, keys: IdempotencyStore) -> APIRouter:
 
     @router.get("/projects/{project_id}", summary="프로젝트 조회", responses=errors("NOT_FOUND"))
     def get_project(project_id: str) -> ProjectOut:
+        """넣은 차례의 논문과, 논문마다 지금 판본의 카드(만들지 않았으면 null)."""
         return _found(service.get(project_id))
 
     @router.patch("/projects/{project_id}", summary="프로젝트 이름·지침 바꾸기", responses=errors("NOT_FOUND", "PROJECT_EXISTS"))
@@ -48,6 +50,7 @@ def build_router(service: ProjectService, keys: IdempotencyStore) -> APIRouter:
 
     @router.post("/projects/{project_id}/papers", summary="프로젝트에 논문 넣기", responses=errors("NOT_FOUND", "UNKNOWN_PAPER", "TOO_MANY_PAPERS"))
     def add_papers(project_id: str, body: ProjectPapersIn) -> ProjectOut:
+        """이미 든 논문은 그대로 두고 나머지를 뒤에 더한다. 한 프로젝트에 50편까지이고, 한 논문을 여러 프로젝트에 넣을 수 있다."""
         try:
             return _found(service.add_papers(project_id, body.paper_ids))
         except UnknownPapers as unknown:

@@ -15,7 +15,7 @@ DESCRIPTION = """\
 Paperloom 웹이 쓰는 로컬 REST API다. 인증이 없으므로 이 PC(loopback) 안에서만 연다.
 
 - **Try it out은 실제 서재를 바꾼다.** 지우기는 되돌릴 수 없다.
-- **모델:** 이 API는 모델을 부르지 않는다. 대화·번역은 Claude Code 브리지가 맡고, 결과만 이 API로 저장한다.
+- **모델:** 이 API는 모델을 부르지 않는다. 대화·번역·논문 카드는 Claude Code 브리지가 맡고, 결과만 이 API로 저장한다.
 - **쪽 번호:** `page_index`는 0부터 센다.
 - **오류:** 모든 오류는 `ErrorBody` 형식이다. 프로그램은 `code`로 구분하고, `retryable`이 참이면 같은 요청을 다시 보내도 된다.
 - **재전송 방지:** `Idempotency-Key`를 보내면 같은 키·같은 본문의 재전송에 처음 응답을 돌려준다.
@@ -26,9 +26,9 @@ TAGS = [
     {"name": "판본", "description": "논문의 PDF 판본: 원본, 주석을 넣은 PDF, 쪽별 본문, 목차, 본문 다시 추출"},
     {"name": "위치", "description": "원문 위치(Anchor)와 영역 이미지, 쪽의 그림 후보"},
     {"name": "주석", "description": "위치에 붙인 메모. 고치거나 지울 때 revision을 확인한다"},
-    {"name": "문맥", "description": "모델에게 줄 문맥(Context Packet) 만들기와 내보내기"},
-    {"name": "답변", "description": "Claude Code 대화 답변의 목록·저장·버리기"},
-    {"name": "대화", "description": "선택 설명·질문 대화와 대화 이름·갈래"},
+    {"name": "문맥", "description": "모델에게 줄 문맥(Context Packet) 만들기와 내보내기. 범위 `project`는 프로젝트 대화의 문맥이다"},
+    {"name": "답변", "description": "Claude Code 대화 답변(논문·프로젝트 대화)의 목록·저장·버리기"},
+    {"name": "대화", "description": "선택 설명·질문 대화와, 논문·프로젝트 대화의 이름·갈래"},
     {"name": "번역", "description": "쪽 번역. 저장은 Claude Code 브리지가 번역을 검사한 뒤 부른다"},
     {"name": "프로젝트", "description": "서재의 논문을 묶은 프로젝트와 논문 카드(목표·기법·데이터·결과·한계). 카드 저장은 Claude Code 브리지가 응답을 검사한 뒤 부른다"},
     {"name": "Wiki로 내보내기", "description": "LLM Wiki가 읽을 Evidence Bundle을 outbox에 쓴다. LLM Wiki는 이 API를 부르지 않고 파일만 읽는다"},
