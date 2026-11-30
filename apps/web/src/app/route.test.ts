@@ -24,6 +24,16 @@ describe("Reader 주소 (IMPL §4.3)", () => {
     expect(formatRoute({ kind: "bundles" })).toBe("/bundles");
   });
 
+  it("프로젝트 목록과 프로젝트", () => {
+    expect(parseRoute("/projects", "")).toEqual({ kind: "projects" });
+    expect(parseRoute("/projects/", "")).toEqual({ kind: "projects" });
+    expect(formatRoute({ kind: "projects" })).toBe("/projects");
+    const route: Route = { kind: "project", projectId: "a b/c" };
+    expect(formatRoute(route)).toBe("/projects/a%20b%2Fc");
+    expect(parseRoute("/projects/a%20b%2Fc", "")).toEqual(route);
+    expect(parseRoute("/projects/p/extra", "")).toEqual({ kind: "library" });
+  });
+
   it("버전·위치가 없는 주소", () => {
     const route: Route = readerRoute("p", null);
     expect(parseRoute("/reader/p/", "")).toEqual(route);

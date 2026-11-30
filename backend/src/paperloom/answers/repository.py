@@ -5,6 +5,9 @@ from collections.abc import Sequence
 
 from paperloom.documents.repository import LOCAL_OWNER_ID
 
+# 프로젝트 대화가 아닌 packet(p). 프로젝트 대화는 출처가 프로젝트의 모든 논문이라 논문마다의 대화에 넣지 않는다
+NOT_PROJECT = "json_extract(p.content_json, '$.project') IS NULL"
+
 _ANSWERS = (
     "SELECT a.*, c.name AS connection_name, p.content_json,"
     " (SELECT COUNT(*) FROM answer_images AS i WHERE i.answer_id = a.answer_id) AS image_count FROM answers AS a"
@@ -76,8 +79,10 @@ def list_answers(
     paper_id: str | None = None,
     chat_session: str | None = None,
     origin: str | None = None,
+    project_id: str | None = None,
 ) -> list[sqlite3.Row]:
-    """버리지 않은 답변, 최근 것부터. paper_id는 packet의 출처 가운데 그 논문이 있는 것."""
+    """버리지 않은 답변, 최근 것부터. paper_id는 packet의 출처 가운데 그 논문이 있는 것(프로젝트 대화는 빼고: 프로젝트 packet의
+    출처는 프로젝트의 모든 논문이다), project_id는 그 프로젝트 대화의 packet(context.project)."""
     clauses, parameters = ["a.owner_id = ?", "a.discarded_at IS NULL"], [LOCAL_OWNER_ID]
     for clause, value in (("a.packet_id = ?", packet_id), ("a.chat_session = ?", chat_session), ("a.origin = ?", origin)):
         if value is not None:
@@ -85,7 +90,11 @@ def list_answers(
             parameters.append(value)
     if paper_id is not None:
         clauses.append("EXISTS (SELECT 1 FROM json_each(p.content_json, '$.sources') AS s WHERE json_extract(s.value, '$.paper_id') = ?)")
+        clauses.append(NOT_PROJECT)
         parameters.append(paper_id)
+    if project_id is not None:
+        clauses.append("json_extract(p.content_json, '$.project.project_id') = ?")
+        parameters.append(project_id)
     query = _ANSWERS + " WHERE " + " AND ".join(clauses) + " ORDER BY a.created_at DESC, a.answer_id LIMIT ?"
     return connection.execute(query, (*parameters, limit)).fetchall()
 

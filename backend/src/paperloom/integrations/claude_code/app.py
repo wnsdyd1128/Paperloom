@@ -17,6 +17,13 @@
   번역을 JSON으로 받아 검사한 뒤 Core에 저장한다(읽지 못한 답은 같은 대화에 한 번 고쳐 달라고 한다). 저장된 쪽은 다시
   실행하지 않는다(다시 번역은 force). 대화와 같은
   자물쇠로 한 번에 한 차례다(UI_PLAN D3·D10, ADR 0003).
+- 논문 카드(2026-11-29 사용자 요청, `POST /paper-card`): 받는 것은 버전 ID뿐이다. 그 판본의 논문 본문 packet을 Core에서 만들어
+  보내고, 다섯 항목을 JSON으로 받아 검사한 뒤 Core에 저장한다(읽지 못한 답은 같은 대화에 한 번 고쳐 달라고 한다). 저장된 카드는
+  다시 실행하지 않는다(다시 만들기는 force). 대화·쪽 번역과 따로 한 번에 한 차례다.
+- 프로젝트 대화(2026-11-30 사용자 요청): 프로젝트 화면의 대화도 `/chat`으로 묻는다. packet이 프로젝트의 지침·카드와 사용자가 원문을
+  붙인 논문의 본문일 뿐(Core context.project) 길은 같다. 파일을 읽는 도구는 켜지 않는다. 스킬도 같은 길이다(스킬 글의 "프로젝트
+  대화에서"가 원문을 붙인 논문을 읽게 한다). 원문을 붙인 논문은 그 그림 목록도 보낸다(같은 날 사용자 요청 "그림도 받으면
+  되잖아"): 주소에 판본을 붙여(paperloom-figure:<판본>/3) 프로젝트 화면의 아티팩트 창이 어느 논문의 그림인지 안다.
 - 로그에는 packet ID·결과·시간(쪽 번역은 실행마다 걸린 시간·글자 수·토큰 수)만 남기고 질문·답은 남기지 않는다(IMPL §15).
 """
 
@@ -41,6 +48,8 @@ from paperloom.answers.models import MAX_CHAT_IMAGES, MAX_PROMPT_CHARS, UUID_PAT
 from paperloom.integrations.claude_code.attachments import MAX_FIGURE_IMAGES, attachment_note, figure_refs, image_block
 from paperloom.integrations.claude_code.cli import RUN_TIMEOUT_SECONDS, ClaudeCli, ClaudeNotReady
 from paperloom.integrations.claude_code.core import CoreClient, CoreRefused, CoreUnavailable
+from paperloom.integrations.claude_code.paper_card import CARD_PROMPT, CARD_QUESTION, BadCard, card_request, parse_card
+from paperloom.integrations.claude_code.paper_card import repair_request as card_repair_request
 from paperloom.integrations.claude_code.page_translation import (
     TRANSLATION_PROMPT,
     BadTranslation,
@@ -62,6 +71,7 @@ DEFAULT_MODEL = "sonnet"
 # 생각의 깊이(--effort, 2026-10-04 사용자 요청): 대화는 깊게, 쪽 번역은 빠르게. 넘기지 않으면 medium이었다
 CHAT_EFFORT = "high"
 TRANSLATION_EFFORT = "low"
+CARD_EFFORT = "medium"  # 논문 카드: 논문 한 편을 읽고 고르는 일이라 번역보다 깊게, 대화보다 빠르게
 MAX_FIGURES = 60  # 대화 첫 메시지에 알리는 번호 붙은 그림 수(_figure_list)
 # 동시에 띄운 Claude Code들이 로그인 토큰 갱신에 겹치면, 갱신하지 못한 실행은 몇 초 기다린 뒤 이 글로 끝난다(2026-10-13 기록:
 # 묶음 하나가 이렇게 끝나 나머지를 멈추면 갱신하던 실행도 끊겨 1분 가까이 다시 번역해도 모두 실패했다). 그 묶음은 쪽 실패로
@@ -111,6 +121,13 @@ class TranslatePageIn(BaseModel):
     split: bool = False
 
 
+class PaperCardIn(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    version_id: str = Field(min_length=1, max_length=100)
+    force: bool = False  # 저장된 카드가 있어도 다시 만든다(다시 만들기 단추)
+
+
 class CancelIn(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
@@ -123,8 +140,9 @@ def build_app(cli: ClaudeCli, core: CoreClient, origins: set[str], port: int) ->
     # 대화와 쪽 번역은 따로 한 차례씩이다(2026-10-03 사용자 결정: 번역 중에도 대화는 바로 답한다)
     busy = threading.Lock()  # 대화
     translating = threading.Lock()  # 쪽 번역
+    carding = threading.Lock()  # 논문 카드
     running = _Running()  # 지금 실행 중인 차례들(중단용)
-    informed: set[str] = set()  # 그림 목록을 보낸 대화(_content)
+    informed: set[tuple[str, str]] = set()  # 그림 목록을 보낸 (대화, 판본)(_content)
     shown: dict[str, set[tuple[str, str]]] = {}  # 대화마다 원본 그림을 붙인 (판본, 그림 번호)(_content)
     catalog = load()  # Paperloom 스킬. 작업 폴더에 두어 Claude Code가 읽게 한다
     install(cli.work_dir)
@@ -201,8 +219,7 @@ def build_app(cli: ClaudeCli, core: CoreClient, origins: set[str], port: int) ->
 
         def remember(session_id: str) -> None:
             """답을 저장한 차례가 붙인 것: 그 대화는 그림 목록과 이 원본 그림들을 받았다."""
-            if listed:
-                informed.add(session_id)
+            informed.update((session_id, version) for version in listed)
             shown.setdefault(session_id, set()).update(figures)
 
         turn = (
@@ -270,6 +287,49 @@ def build_app(cli: ClaudeCli, core: CoreClient, origins: set[str], port: int) ->
                 "쪽 번역 version=%s page=%d 다시=%s 나눔=%s 묶음=%d 글자=%d 문장=%d 결과=%s %.1f초",
                 body.version_id, body.page_index, body.force, body.split, groups, chars, sentences, outcome, time.monotonic() - started,
             )
+
+    @app.post("/paper-card")
+    def paper_card(body: PaperCardIn):
+        """판본 하나의 카드를 만들어 Core에 저장하고 그 카드를 돌려준다({card, cached}). 이미 저장된 카드면 실행하지 않는다."""
+        try:
+            cli.check_ready()
+        except ClaudeNotReady as not_ready:
+            return _error(503, not_ready.code, not_ready.message)
+        try:
+            preferences = _preferences(core)
+            if not body.force and (saved := core.paper_card(body.version_id)) is not None:
+                return {"card": saved, "cached": True}
+        except CoreUnavailable:
+            return _error(503, "PAPERLOOM_NOT_RUNNING", "이 컴퓨터의 Paperloom에 연결할 수 없습니다.")
+        except CoreRefused as refused:
+            return _error(refused.status, refused.code, refused.message)
+        if not carding.acquire(blocking=False):
+            return _error(409, "BUSY", "다른 논문의 카드를 만드는 중입니다. 끝난 뒤 다시 만드세요.")
+        started, outcome = time.monotonic(), "error"
+        try:
+            packet = core.create_packet({"intent": "summarize", "question": CARD_QUESTION, "scope": "paper", "version_id": body.version_id})
+            if not any(item["role"] == "paper_text" for item in packet["evidence"]):
+                outcome = "no_text"
+                return _error(422, "NO_TEXT", "이 논문에서 읽은 본문이 없어 카드를 만들 수 없습니다(본문 추출 전이거나 글자 층이 없음).")
+            text = core.markdown(packet["packet_id"])
+            core.hand_off(packet["packet_id"])
+            model = preferences.get("default_model") or DEFAULT_MODEL  # 쪽 번역과 같이 설정의 기본 모델(D9)
+            fields = _card_fields(cli, card_request(text), model, personalization(preferences, "summarize"))
+            card = core.save_paper_card(body.version_id, packet["packet_id"], model, preferences.get("answer_language") or "ko", fields)
+            outcome = "ok"
+            return {"card": card, "cached": False}
+        except _ClaudeFailed as failed:
+            return _error(502, "CLAUDE_FAILED", failed.message or "Claude Code가 카드를 만들지 못했습니다.")
+        except BadCard:
+            outcome = "bad_card"
+            return _error(502, "BAD_CARD", "Claude의 카드 응답을 읽지 못했습니다(JSON 아님·항목 틀림). 다시 만드세요.")
+        except CoreUnavailable:
+            return _error(503, "PAPERLOOM_NOT_RUNNING", "이 컴퓨터의 Paperloom에 연결할 수 없습니다.")
+        except CoreRefused as refused:
+            return _error(refused.status, refused.code, refused.message)
+        finally:
+            carding.release()
+            log.info("논문 카드 version=%s 다시=%s 결과=%s %.1f초", body.version_id, body.force, outcome, time.monotonic() - started)
 
     @app.post("/cancel")
     def cancel(body: CancelIn):
@@ -348,6 +408,29 @@ def _translate_groups(
             cancel.set()  # 아직 도는 묶음을 멈춘다
             raise failed
         return [block for future in futures for block in future.result()]
+
+
+def _card_fields(cli: ClaudeCli, request: str, model: str, system_extra: str) -> dict:
+    """카드 한 차례를 실행해 항목을 받는다. 답을 읽지 못하면 같은 대화에 무엇이 틀렸는지 알려 한 번만 다시 받는다. 로그인 토큰
+    갱신이 다른 실행(쪽 번역 묶음)과 겹쳐 끝나면 다시 만들라고 알린다."""
+
+    def ask(text: str, resume: str | None) -> dict:
+        run = cli.run([{"type": "text", "text": text}], resume=resume, model=model, system_prompt=CARD_PROMPT, system_extra=system_extra, effort=CARD_EFFORT)
+        result = [event for event in run if event["type"] == "result"][-1]
+        if _refresh_race(result):
+            raise _ClaudeFailed("Claude Code가 로그인 토큰을 갱신하지 못했습니다(다른 Claude Code 실행과 겹침). 1분쯤 뒤 다시 만드세요.")
+        if result["is_error"]:
+            raise _ClaudeFailed(result["error"])
+        return result
+
+    result = ask(request, None)
+    try:
+        return parse_card(result["text"])
+    except BadCard as bad:
+        if not result["session_id"]:
+            raise
+        log.info("논문 카드 답을 읽지 못해 같은 대화에 다시 묻는다")
+        return parse_card(ask(card_repair_request(str(bad)), result["session_id"])["text"])
 
 
 def _next_page_start(core: CoreClient, version_id: str, page_index: int) -> str | None:
@@ -434,13 +517,13 @@ def _preferences(core: CoreClient) -> dict:
 
 
 def _content(
-    core: CoreClient, body: ChatIn, informed: set[str], shown: dict[str, set[tuple[str, str]]], skill: bool = False
-) -> tuple[list[dict], str | None, str | None, tuple[bool, set[tuple[str, str]]]]:
-    """(모델에 보낼 메시지, 갈래가 이어받을 마지막 메시지 ID, packet 요청 종류, (그림 목록을 붙였는지, 붙인 원본 그림)). 그 대화
+    core: CoreClient, body: ChatIn, informed: set[tuple[str, str]], shown: dict[str, set[tuple[str, str]]], skill: bool = False
+) -> tuple[list[dict], str | None, str | None, tuple[set[str], set[tuple[str, str]]]]:
+    """(모델에 보낼 메시지, 갈래가 이어받을 마지막 메시지 ID, packet 요청 종류, (그림 목록을 붙인 판본, 붙인 원본 그림)). 그 대화
     (갈래면 이어받는 차례)에 처음 보내는 packet이면 근거 글과 영역 이미지를 붙이고, 아니면 질문만.
-    informed는 이 브리지가 그림 목록을 보낸 대화다. 아직 받지 않은 대화면 이어묻기에도 목록을 한 번 붙인다(2026-11-09 사용자
+    informed는 이 브리지가 그림 목록을 보낸 (대화, 판본)이다. 아직 받지 않은 대화면 이어묻기에도 목록을 한 번 붙인다(2026-11-09 사용자
     보고: 그림 기능 전에 시작한 대화에서 이어 물으니 목록이 가지 않았다). 갈래는 이어받는 대화를 본다(첫 질문에 목록이 있다).
-    브리지를 다시 켜면 대화마다 한 번 더 보낸다.
+    브리지를 다시 켜면 대화마다 한 번 더 보낸다. 프로젝트 대화는 원문을 붙인 논문마다 그 논문의 목록을 한 번 보낸다(_figure_papers).
     질문에 쓴 그림 번호의 원본 그림과 사용자가 붙인 이미지는 근거 영역 이미지 뒤에 붙이고, 몇 번째 이미지인지 글로 알린다
     (2026-11-10 사용자 요청). shown은 대화마다 원본 그림을 붙인 (판본, 번호)다. 이미 붙인 그림은 다시 붙이지 않는다(갈래는
     이어받은 차례에 그 그림이 없을 수 있어 다시 붙인다).
@@ -449,11 +532,18 @@ def _content(
     packet = core.packet(body.packet_id)
     if packet is None:
         raise _Refused(404, "PACKET_NOT_FOUND", "문맥을 찾을 수 없습니다.")
-    version = _paper_version(packet)
+    names = _project_names(packet)
+    papers = _figure_papers(packet)
+    unlisted = [version for version in papers if (body.session_id, version) not in informed]  # 이 대화가 아직 목록을 받지 않은 논문
+    version = _figure_version(packet, papers, body.session_id, informed)
     wanted = figure_refs(body.question)
-    listing = body.session_id not in informed
-    figures = _figures(core, version) if version is not None and (listing or wanted) else []
-    figure_list = _figure_list(figures) if listing else ""
+    catalog = {item: _figures(core, item) for item in {*unlisted, *([version] if version is not None and wanted else [])}}
+    if not names:
+        figure_list = _figure_list(catalog.get(version, [])) if version in unlisted else ""
+    else:
+        figure_list = _project_figure_list([(names[item], item, catalog[item]) for item in unlisted])
+    owner = f"논문 {names[version][0]}({names[version][1]})" if version in names else "이 논문"  # 붙인 그림을 알리는 글의 논문
+    figures = [{**figure, "owner": owner} for figure in catalog.get(version, [])]
     resume_at, again = None, False  # again: 그 대화에 이미 보낸 packet이다(질문만 보낸다)
     if body.session_id is not None:
         turns = core.session_answers(body.session_id)  # 최근 것부터
@@ -471,7 +561,7 @@ def _content(
     before = set() if body.fork or body.session_id is None else shown.get(body.session_id, set())
     attached, skipped = _figure_images(core, version, figures, wanted, before)
     added = [*(image_block("image/png", data) for _, data in attached), *(image_block(image.media_type, image.data) for image in body.images)]
-    sent = (bool(figure_list), {(version, figure["label"]) for figure, _ in attached})
+    sent = ({item for item in unlisted if catalog[item]}, {(version, figure["label"]) for figure, _ in attached})
     command = [{"type": "text", "text": body.question}] if skill else []
     if again:
         note = attachment_note(1, [figure for figure, _ in attached], len(body.images), skipped)
@@ -497,6 +587,35 @@ def _paper_version(packet: dict) -> str | None:
     return versions.pop() if len(versions) == 1 else None
 
 
+def _project_names(packet: dict) -> dict[str, tuple[int, str]]:
+    """프로젝트 packet의 논문 {판본: (프로젝트 문맥의 논문 번호, 제목)}(넣은 차례). 프로젝트 packet이 아니면 비었다."""
+    project = packet.get("project")
+    if project is None:
+        return {}
+    sources = {source["source_ref"]: source for source in packet["sources"]}
+    return {sources[paper["source_ref"]]["version_id"]: (number, sources[paper["source_ref"]]["title"]) for number, paper in enumerate(project["papers"], 1)}
+
+
+def _figure_papers(packet: dict) -> list[str]:
+    """그림 목록을 보낼 논문의 판본. 논문 packet은 그 판본이고, 프로젝트 packet은 사용자가 이 packet에 원문을 붙인 논문이다(넣은
+    차례). 다른 여러 논문 packet은 없다(그림 번호가 어느 논문의 것인지 모른다)."""
+    project = packet.get("project")
+    if project is None:
+        version = _paper_version(packet)
+        return [version] if version is not None else []
+    sources = {source["source_ref"]: source["version_id"] for source in packet["sources"]}
+    return [sources[paper["source_ref"]] for paper in project["papers"] if paper["full_text"]]
+
+
+def _figure_version(packet: dict, papers: list[str], session_id: str | None, informed: set[tuple[str, str]]) -> str | None:
+    """질문에 쓴 그림 번호("Figure 3")를 찾을 판본. 논문 packet은 그 논문이다. 프로젝트 packet은 이 packet에 원문을 붙인 논문이,
+    없으면 이 대화가 그림 목록을 받은 논문이 한 편일 때만 그 논문이다(여러 편이면 어느 논문의 그림인지 모른다)."""
+    if packet.get("project") is None:
+        return _paper_version(packet)
+    candidates = list(papers) or sorted({version for session, version in informed if session is not None and session == session_id})
+    return candidates[0] if len(candidates) == 1 else None
+
+
 def _figures(core: CoreClient, version: str) -> list[dict]:
     """판본의 번호 붙은 그림. 읽지 못하면(이 기능 전의 Core) 없다."""
     try:
@@ -510,7 +629,7 @@ def _figure_images(
 ) -> tuple[list[tuple[dict, str]], list[tuple[str, str]]]:
     """질문에 쓴 번호(wanted)의 원본 그림: ([(그림, base64 PNG)], [(붙이지 않은 번호, 이유)]). 한 차례에 MAX_FIGURE_IMAGES장까지."""
     if version is None:
-        return [], [(label, "여러 논문의 근거라 어느 논문의 그림인지 몰라 붙이지 못했습니다.") for label in wanted]
+        return [], [(label, "여러 논문의 근거라 어느 논문의 그림인지 몰라 붙이지 못했습니다(프로젝트 대화는 원문을 붙인 논문이 한 편일 때만 붙입니다).") for label in wanted]
     known = {figure["label"]: figure for figure in figures}
     attached: list[tuple[dict, str]] = []
     skipped: list[tuple[str, str]] = []
@@ -553,6 +672,28 @@ def _figure_list(figures: list[dict]) -> str:
     ]
     lines += [f"- paperloom-figure:{figure['label']} · p.{figure['page_index'] + 1} · {figure['caption']}" for figure in figures[:MAX_FIGURES]]
     return "\n".join(lines)
+
+
+def _project_figure_list(papers: list[tuple[tuple[int, str], str, list[dict]]]) -> str:
+    """프로젝트 대화에서 원문을 붙인 논문들의 그림 목록 [((논문 번호, 제목), 판본, 그림)]. 주소에 판본을 붙인다(paperloom-figure:<판본>/3):
+    프로젝트 화면의 아티팩트 창은 한 논문의 판본을 모르므로 주소로 그 논문의 그림을 찾는다(웹 paperFigures.ts). 그림이 없는 논문은
+    뺀다. 모두 없으면 빈 글이다."""
+    sections = [
+        [f"### 논문 {number}. {title}", *(f"- paperloom-figure:{version}/{figure['label']} · p.{figure['page_index'] + 1} · {figure['caption']}" for figure in figures[:MAX_FIGURES])]
+        for (number, title), version, figures in papers
+        if figures
+    ]
+    if not sections:
+        return ""
+    head = [
+        "",
+        "",
+        "## 원문을 붙인 논문의 그림",
+        "",
+        "아티팩트에 원본 그림을 넣을 때 쓰는 주소입니다. 주소 앞에 논문의 판본이 붙어 있으니 적힌 주소를 그대로 쓰세요(번호만 쓰면"
+        " 어느 논문의 그림인지 모릅니다). 그림 이미지는 이 목록과 함께 오지 않습니다. 캡션은 PDF에서 뽑은 글입니다.",
+    ]
+    return "\n".join(head + [line for section in sections for line in ["", *section]])
 
 
 def _turn(

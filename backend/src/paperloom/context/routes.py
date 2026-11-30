@@ -19,6 +19,12 @@ def build_router(service: ContextService, keys: IdempotencyStore) -> APIRouter:
 
     @router.post("/context-packets", status_code=201, response_model=ContextPacketOut, summary="문맥 만들기", responses=errors("INVALID_PACKET", *IDEMPOTENT))
     def create_packet(request: ContextPacketIn, idempotency_key: Annotated[str | None, Header(description=IDEMPOTENCY_KEY)] = None) -> Response:
+        """범위(`scope`)를 적지 않으면 고른 위치(`anchors`)만 줄 때 `selection`, 판본(`version_id`)만 줄 때 `paper`다.
+
+        `project`(프로젝트 대화)에는 `project_id`만 주고 위치·판본·쪽은 주지 않는다. 지침과 프로젝트에 든 논문들의 카드는 늘 담고,
+        본문은 `full_text_papers`에 적은 논문(그 프로젝트에 든 것, 한 번에 3편)만 담는다. `paper_text_chars`는 그 논문마다의 한도다.
+        """
+
         def create() -> ContextPacketOut:
             try:
                 return service.create(request)

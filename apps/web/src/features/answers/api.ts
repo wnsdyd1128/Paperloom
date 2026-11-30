@@ -54,6 +54,10 @@ export type Answer = Readonly<{
   /** packet의 대화 범위와 그 쪽 (U3 전 packet은 null) */
   scope: Scope | null;
   scope_page: number | null;
+  /** 프로젝트 대화의 답이면 그 프로젝트. 예전 서버가 준 답에는 없다 */
+  project_id?: string | null;
+  /** 프로젝트 대화: 그 차례 packet에 원문을 붙인 논문 */
+  full_text_papers?: readonly string[];
   /** claude_code: 이 차례가 끝난 때의 컨텍스트 길이(토큰)와 모델의 창 크기. 모르면 null (2026-10-02) */
   context_tokens: number | null;
   context_window: number | null;
@@ -63,13 +67,15 @@ export type Answer = Readonly<{
   images?: readonly string[];
 }>;
 
-export type AnswerQuery = Readonly<{ packetId?: string; paperId?: string; sessionId?: string; origin?: Answer["origin"]; limit?: number }>;
+/** paperId: 그 논문의 대화(프로젝트 대화는 빼고), projectId: 그 프로젝트의 대화 */
+export type AnswerQuery = Readonly<{ packetId?: string; paperId?: string; projectId?: string; sessionId?: string; origin?: Answer["origin"]; limit?: number }>;
 
 /** 버리지 않은 답변, 최근 것부터 */
-export async function listAnswers({ packetId, paperId, sessionId, origin, limit }: AnswerQuery = {}): Promise<Answer[]> {
+export async function listAnswers({ packetId, paperId, projectId, sessionId, origin, limit }: AnswerQuery = {}): Promise<Answer[]> {
   const params = new URLSearchParams();
   if (packetId) params.set("packet_id", packetId);
   if (paperId) params.set("paper_id", paperId);
+  if (projectId) params.set("project_id", projectId);
   if (sessionId) params.set("session_id", sessionId);
   if (origin) params.set("origin", origin);
   if (limit) params.set("limit", String(limit));

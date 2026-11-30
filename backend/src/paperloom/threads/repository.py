@@ -50,7 +50,8 @@ def set_placement(connection: sqlite3.Connection, session: str, placement: str, 
 
 def list_conversations(connection: sqlite3.Connection, limit: int) -> list[sqlite3.Row]:
     """버리지 않은 답이 있는 Claude Code 대화, 마지막 답이 최근인 것부터 (U6 답변 화면). 첫 차례의 질문·문맥과
-    원문 위 대화(지우지 않은 것)·바꾼 이름을 함께 준다. 출처 논문은 첫 차례 문맥의 첫 출처다."""
+    원문 위 대화(지우지 않은 것)·바꾼 이름을 함께 준다. 출처 논문은 첫 차례 문맥의 첫 출처다. 프로젝트 대화는 뺀다
+    (논문 한 편의 대화가 아니다, 프로젝트 화면에서 연다)."""
     return connection.execute(
         "SELECT g.chat_session, g.answer_count, g.last_answer_at, first.prompt AS first_prompt,"
         " json_extract(k.content_json, '$.sources[0].paper_id') AS paper_id,"
@@ -67,6 +68,7 @@ def list_conversations(connection: sqlite3.Connection, limit: int) -> list[sqlit
         " LEFT JOIN chat_titles AS c ON c.chat_session = g.chat_session AND c.owner_id = ?"
         " LEFT JOIN chat_threads AS t ON t.chat_session = g.chat_session AND t.owner_id = ? AND t.deleted_at IS NULL"
         " LEFT JOIN anchors AS n ON n.anchor_id = t.anchor_id"
+        " WHERE json_extract(k.content_json, '$.project') IS NULL"
         " ORDER BY g.last_answer_at DESC, g.chat_session LIMIT ?",
         (LOCAL_OWNER_ID, LOCAL_OWNER_ID, LOCAL_OWNER_ID, limit),
     ).fetchall()
@@ -79,6 +81,33 @@ def list_titles(connection: sqlite3.Connection, paper_id: str) -> list[sqlite3.R
         " UNION ALL SELECT chat_session, title, NULL, NULL FROM chat_threads WHERE owner_id = ? AND paper_id = ? AND deleted_at IS NULL",
         (LOCAL_OWNER_ID, paper_id, LOCAL_OWNER_ID, paper_id),
     ).fetchall()
+
+
+def list_project_titles(connection: sqlite3.Connection, project_id: str) -> list[sqlite3.Row]:
+    """그 프로젝트 대화의 이름(이름을 바꾼 대화와 갈래). 원문 위 대화는 프로젝트에 없다."""
+    return connection.execute(
+        "SELECT chat_session, title, parent_session, fork_answer_id FROM project_chat_titles WHERE owner_id = ? AND project_id = ?",
+        (LOCAL_OWNER_ID, project_id),
+    ).fetchall()
+
+
+def set_project_title(
+    connection: sqlite3.Connection, session: str, project_id: str, title: str, now: str, fork: tuple[str, str | None] | None = None
+) -> None:
+    """프로젝트 대화의 이름. fork(원래 대화, 갈라진 답)를 주면 갈래로 남긴다(주지 않으면 앞의 갈래 기록은 그대로 둔다)."""
+    if fork is None:
+        connection.execute(
+            "INSERT INTO project_chat_titles (chat_session, owner_id, project_id, title, updated_at) VALUES (?, ?, ?, ?, ?)"
+            " ON CONFLICT (chat_session) DO UPDATE SET title = excluded.title, updated_at = excluded.updated_at",
+            (session, LOCAL_OWNER_ID, project_id, title, now),
+        )
+        return
+    connection.execute(
+        "INSERT INTO project_chat_titles (chat_session, owner_id, project_id, title, updated_at, parent_session, fork_answer_id)"
+        " VALUES (?, ?, ?, ?, ?, ?, ?) ON CONFLICT (chat_session) DO UPDATE SET title = excluded.title,"
+        " updated_at = excluded.updated_at, parent_session = excluded.parent_session, fork_answer_id = excluded.fork_answer_id",
+        (session, LOCAL_OWNER_ID, project_id, title, now, *fork),
+    )
 
 
 def set_title(connection: sqlite3.Connection, session: str, paper_id: str, title: str, now: str) -> None:
@@ -111,6 +140,7 @@ def delete_session(connection: sqlite3.Connection, session: str, now: str) -> No
     """대화를 지운다: 답을 모두 버리고(대화 기록이 있으면 그것도 목록에서 뺀다) 이름을 지운다."""
     delete_thread(connection, session, now)
     connection.execute("DELETE FROM chat_titles WHERE chat_session = ? AND owner_id = ?", (session, LOCAL_OWNER_ID))
+    connection.execute("DELETE FROM project_chat_titles WHERE chat_session = ? AND owner_id = ?", (session, LOCAL_OWNER_ID))
 
 
 def delete_thread(connection: sqlite3.Connection, session: str, now: str) -> None:

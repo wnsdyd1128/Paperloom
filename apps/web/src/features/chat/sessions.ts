@@ -68,9 +68,12 @@ function upTo(turns: readonly Answer[], at: string | null): readonly Answer[] {
   return index < 0 ? turns : turns.slice(0, index + 1);
 }
 
+/** 대화가 딸린 곳: 논문(Reader 사이드바 대화) 또는 프로젝트(프로젝트 화면 대화, 2026-11-30) */
+export type SessionOwner = Readonly<{ paper_id: string }> | Readonly<{ project_id: string }>;
+
 /** 서버가 아는 대화 정보: 대화 ID → 이름·갈라져 나온 대화 */
-export async function listSessionMeta(paperId: string): Promise<Map<string, SessionMeta>> {
-  const url = `/api/v1/chat-sessions?paper_id=${encodeURIComponent(paperId)}`;
+export async function listSessionMeta(owner: SessionOwner): Promise<Map<string, SessionMeta>> {
+  const url = `/api/v1/chat-sessions?${new URLSearchParams(owner).toString()}`;
   type Row = { session_id: string; title: string; parent_session_id: string | null; fork_answer_id: string | null };
   const { sessions } = await parseJson<{ sessions: Row[] }>(await fetch(url));
   return new Map(
@@ -82,14 +85,14 @@ export async function listSessionMeta(paperId: string): Promise<Map<string, Sess
 }
 
 /** 갈래의 첫 답이 저장된 뒤 원래 대화·갈라진 답·이름을 남긴다. */
-export async function recordFork(sessionId: string, paperId: string, fork: ForkLink, title: string): Promise<void> {
-  const body = { paper_id: paperId, parent_session_id: fork.parent, title, ...(fork.at ? { fork_answer_id: fork.at } : {}) };
+export async function recordFork(sessionId: string, owner: SessionOwner, fork: ForkLink, title: string): Promise<void> {
+  const body = { ...owner, parent_session_id: fork.parent, title, ...(fork.at ? { fork_answer_id: fork.at } : {}) };
   await expectOk(await fetch(sessionUrl(sessionId) + "/fork", jsonRequest("PUT", body)));
 }
 
 /** 이름을 바꾼다. 서버가 공백을 정리한 이름을 돌려준다. */
-export async function renameSession(sessionId: string, paperId: string, title: string): Promise<string> {
-  const response = await fetch(sessionUrl(sessionId) + "/title", jsonRequest("PUT", { paper_id: paperId, title }));
+export async function renameSession(sessionId: string, owner: SessionOwner, title: string): Promise<string> {
+  const response = await fetch(sessionUrl(sessionId) + "/title", jsonRequest("PUT", { ...owner, title }));
   return (await parseJson<{ title: string }>(response)).title;
 }
 

@@ -5,6 +5,8 @@
  *   /                                             Library (서재)
  *   /answers                                      답변 화면: 모든 논문의 대화 (U6, 사용자 결정 D8)
  *   /bundles                                      내보낸 bundle 기록 (W09)
+ *   /projects                                     프로젝트 목록 (2026-11-29 사용자 요청: 논문을 묶어 나란히 본다)
+ *   /projects/{project_id}                        프로젝트: 지침·넣은 논문·논문 카드 비교표
  *   /reader/{paper_id}/translation?version=&page= 별도 탭의 쪽 번역 (U7). 원문 탭과 쪽 이동을 맞춘다
  *   /reader/{paper_id}/chat?version=&page=&session= 별도 탭의 Claude와 대화 (2026-11-09 사용자 요청). 원문 탭과 이어진다
  *   /reader/{paper_id}?version={version_id}&anchor={anchor_id}
@@ -19,6 +21,8 @@ export type Route =
   | Readonly<{ kind: "library" }>
   | Readonly<{ kind: "answers" }>
   | Readonly<{ kind: "bundles" }>
+  | Readonly<{ kind: "projects" }>
+  | Readonly<{ kind: "project"; projectId: string }>
   | Readonly<{
       kind: "reader";
       paperId: string;
@@ -34,6 +38,9 @@ export type Route =
 export function parseRoute(pathname: string, search: string): Route {
   if (/^\/answers\/?$/.test(pathname)) return { kind: "answers" };
   if (/^\/bundles\/?$/.test(pathname)) return { kind: "bundles" };
+  if (/^\/projects\/?$/.test(pathname)) return { kind: "projects" };
+  const project = /^\/projects\/([^/]+)\/?$/.exec(pathname);
+  if (project) return { kind: "project", projectId: decodeURIComponent(project[1]) };
   const params = new URLSearchParams(search);
   const page = Number(params.get("page"));
   const translation = /^\/reader\/([^/]+)\/translation\/?$/.exec(pathname);
@@ -67,6 +74,8 @@ export function formatRoute(route: Route): string {
   if (route.kind === "library") return "/";
   if (route.kind === "answers") return "/answers";
   if (route.kind === "bundles") return "/bundles";
+  if (route.kind === "projects") return "/projects";
+  if (route.kind === "project") return `/projects/${encodeURIComponent(route.projectId)}`;
   const params = new URLSearchParams();
   if (route.kind === "translation") {
     if (route.versionId) params.set("version", route.versionId);

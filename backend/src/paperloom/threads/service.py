@@ -88,32 +88,41 @@ class ThreadService:
 
     # 사이드바 대화 (2026-10-02 사용자 요청) ---------------------------------------------
 
-    def titles(self, paper_id: str) -> "list[SessionTitle]":  # 문자열: 이 클래스의 list 메서드가 내장 list를 가린다
+    def titles(self, paper_id: str | None = None, project_id: str | None = None) -> "list[SessionTitle]":  # 문자열: list 메서드가 내장 list를 가린다
+        """그 논문(또는 프로젝트) 대화의 이름. 하나만 준다."""
         with closing(connect(self._db_path)) as connection:
+            rows = repository.list_project_titles(connection, project_id) if project_id is not None else repository.list_titles(connection, paper_id)
             return [
                 SessionTitle(
                     session_id=row["chat_session"], title=row["title"], parent_session_id=row["parent_session"], fork_answer_id=row["fork_answer_id"]
                 )
-                for row in repository.list_titles(connection, paper_id)
+                for row in rows
             ]
 
     def rename(self, session: str, request: SessionTitleIn) -> SessionTitle:
-        """그 논문에 대해 버리지 않은 답이 있는 대화만 이름을 바꾼다."""
+        """그 논문(프로젝트)에 대해 버리지 않은 답이 있는 대화만 이름을 바꾼다."""
         with closing(connect(self._db_path)) as connection, connection:
-            if not answers.list_answers(connection, 1, paper_id=request.paper_id, chat_session=session, origin="claude_code"):
+            if not _has_answers(connection, session, request.paper_id, request.project_id):
                 raise NotFound()
-            repository.set_title(connection, session, request.paper_id, request.title, utc_now())
+            if request.project_id is not None:
+                repository.set_project_title(connection, session, request.project_id, request.title, utc_now())
+            else:
+                repository.set_title(connection, session, request.paper_id, request.title, utc_now())
         return SessionTitle(session_id=session, title=request.title)
 
     def record_fork(self, session: str, request: ForkIn) -> SessionTitle:
-        """갈래와 원래 대화 모두 그 논문에 대해 버리지 않은 답이 있어야 한다."""
+        """갈래와 원래 대화 모두 그 논문(프로젝트)에 대해 버리지 않은 답이 있어야 한다."""
         with closing(connect(self._db_path)) as connection, connection:
             for wanted in (session, request.parent_session_id):
-                if not answers.list_answers(connection, 1, paper_id=request.paper_id, chat_session=wanted, origin="claude_code"):
+                if not _has_answers(connection, wanted, request.paper_id, request.project_id):
                     raise NotFound()
-            repository.set_fork(
-                connection, session, request.paper_id, request.parent_session_id, request.title, utc_now(), request.fork_answer_id
-            )
+            if request.project_id is not None:
+                fork = (request.parent_session_id, request.fork_answer_id)
+                repository.set_project_title(connection, session, request.project_id, request.title, utc_now(), fork)
+            else:
+                repository.set_fork(
+                    connection, session, request.paper_id, request.parent_session_id, request.title, utc_now(), request.fork_answer_id
+                )
         return SessionTitle(
             session_id=session, title=request.title, parent_session_id=request.parent_session_id, fork_answer_id=request.fork_answer_id
         )
@@ -124,6 +133,11 @@ class ThreadService:
             if not answers.list_answers(connection, 1, chat_session=session, origin="claude_code"):
                 raise NotFound()
             repository.delete_session(connection, session, utc_now())
+
+
+def _has_answers(connection, session: str, paper_id: str | None, project_id: str | None) -> bool:
+    """그 대화에 그 논문(프로젝트 대화는 그 프로젝트)에 대해 버리지 않은 답이 있는지"""
+    return bool(answers.list_answers(connection, 1, paper_id=paper_id, project_id=project_id, chat_session=session, origin="claude_code"))
 
 
 def _thread_out(row) -> ThreadOut:

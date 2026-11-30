@@ -157,6 +157,8 @@ def test_first_question_sends_the_packet_with_its_images_streams_and_saves_the_a
     assert '<img src="paperloom-figure:3" alt="Figure 3">' in system_prompt and "그림을 지어 다시 그리거나 빈 자리로 두지 마세요" in system_prompt
     # 같은 날 사용자 보고: 22장 슬라이드의 19번 장이 내용이 넘쳐 아래가 잘렸다(글자가 덱 크기에 비례해 창 크기와 무관하다)
     assert "많으면 장을 나누세요" in system_prompt and "scrollHeight > clientHeight" in system_prompt
+    # 과정은 단계 넘기기 애니메이션으로, 움직임을 줄인 사용자에게는 멈춰서, 바뀌는 것이 없는 내용은 움직이지 않게 (2026-11-30 사용자 요청)
+    assert "단계 넘기기 애니메이션" in system_prompt and "prefers-reduced-motion" in system_prompt and "움직이지 말고" in system_prompt
     assert run["env"] == []  # API 키·OAuth 토큰 환경변수는 넘기지 않는다
     assert Path(run["cwd"]) == tmp_path / "work"
     image, text = run["message"]["message"]["content"]
@@ -332,6 +334,78 @@ def test_conversation_continues_with_follow_ups_and_new_passages(core, bridge, f
     for session_id in (r"C:\Users\someone\.claude\projects\x\session.jsonl", "auth-refactor"):  # 경로·이름으로 다른 세션을 열지 못한다
         assert chat(bridge, packet_id=packet_id, question="이어서", session_id=session_id)[0] == 422
     assert len(runs(fake_log)) == count
+
+
+def test_a_project_conversation_sends_the_instructions_and_cards_without_file_tools(core, bridge, fake_log):
+    """프로젝트 대화 (2026-11-30 사용자 결정): 지침과 카드를 넣은 packet을 Reader 대화와 같은 길로 묻는다. 원문은 사용자가 붙인
+    논문만 packet에 들고, 파일을 읽는 도구는 켜지 않는다(ADR 0003 그대로). 스킬도 같은 길이다(2026-11-30 사용자 요청)."""
+    client = core["client"]
+    paper_id = client.get(f"/api/v1/versions/{core['version']}").json()["paper_id"]
+    project = client.post("/api/v1/projects", json={"name": f"브리지 {uuid.uuid4()}", "instructions": "그림을 중심으로 견준다"}).json()
+    client.post(f"/api/v1/projects/{project['project_id']}/papers", json={"paper_ids": [paper_id]})
+    packet_id = client.post("/api/v1/context-packets", json={
+        "intent": "ask", "question": "이 프로젝트의 논문을 견줘 주세요.", "scope": "project", "project_id": project["project_id"],
+    }).json()["packet_id"]
+
+    status, events = chat(bridge, packet_id=packet_id, question="이 프로젝트의 논문을 견줘 주세요.")
+
+    assert status == 200 and events[-1]["type"] == "done"
+    answer = events[-1]["answer"]
+    assert answer["project_id"] == project["project_id"] and answer["scope"] == "project"
+    run = runs(fake_log)[-1]
+    assert run["args"][run["args"].index("--tools") + 1] == "Skill"  # Read·Grep 같은 파일 도구는 없다
+    [text] = run["message"]["message"]["content"]  # 카드만 보내 이미지가 없다
+    assert "# 프로젝트 문맥과 질문 (Paperloom)" in text["text"] and "그림을 중심으로 견준다" in text["text"]
+    assert "카드 없음: 이 논문은 아직 카드가 없어" in text["text"]
+    follow = chat(bridge, packet_id=packet_id, question="더 짧게요.", session_id=answer["session_id"])[1][-1]
+    assert follow["type"] == "done" and runs(fake_log)[-1]["message"]["message"]["content"] == [{"type": "text", "text": "더 짧게요."}]
+    listed = client.get("/api/v1/answers", params={"project_id": project["project_id"]}).json()["answers"]
+    assert [item["session_id"] for item in listed] == [answer["session_id"]] * 2
+
+    # 스킬: 프로젝트 문맥 뒤 마지막 글 블록이 명령이고, 그 차례에만 스킬의 도구를 켠다(무엇을 읽는지는 스킬 글의 "프로젝트 대화에서")
+    skill_packet = client.post("/api/v1/context-packets", json={
+        "intent": "ask", "question": "/review-paper Q1", "scope": "project", "project_id": project["project_id"],
+    }).json()["packet_id"]
+    assert chat(bridge, packet_id=skill_packet, question="/review-paper Q1")[1][-1]["type"] == "done"
+    run = runs(fake_log)[-1]
+    *_, context, command = run["message"]["message"]["content"]
+    assert command == {"type": "text", "text": "/review-paper Q1"}
+    assert context["text"].startswith("# 프로젝트 문맥과 질문 (Paperloom)") and "## 이번 질문" not in context["text"]
+    assert run["args"][run["args"].index("--tools") + 1] == "Skill,WebSearch,WebFetch"
+
+
+def test_a_project_conversation_lists_the_figures_of_the_papers_whose_original_is_attached(core, bridge, fake_log):
+    """2026-11-30 사용자 요청 "그림도 받으면 되잖아": 프로젝트 대화도 원문을 붙인 논문의 그림 목록을 받는다. 주소에 판본을 붙여
+    프로젝트 화면의 아티팩트 창(판본을 모른다)이 어느 논문의 그림인지 안다. 원문을 붙인 논문이 한 편이면 질문의 그림 번호로 원본
+    그림도 붙인다."""
+    client, version = core["client"], core["version"]
+    paper_id = client.get(f"/api/v1/versions/{version}").json()["paper_id"]
+    project = client.post("/api/v1/projects", json={"name": f"그림 {uuid.uuid4()}"}).json()
+    client.post(f"/api/v1/projects/{project['project_id']}/papers", json={"paper_ids": [paper_id]})
+
+    def packet(question, full_text=()):
+        return client.post("/api/v1/context-packets", json={
+            "intent": "ask", "question": question, "scope": "project", "project_id": project["project_id"],
+            **({"full_text_papers": list(full_text)} if full_text else {}),
+        }).json()["packet_id"]
+
+    # 원문을 붙이지 않은 차례에는 목록이 없다(한 편뿐인 프로젝트도 카드만 보낸다)
+    first = chat(bridge, packet_id=packet("견줘 주세요."), question="견줘 주세요.")[1][-1]["answer"]
+    [text] = runs(fake_log)[-1]["message"]["message"]["content"]
+    assert "paperloom-figure:" not in text["text"]
+
+    # 원문을 붙이면 그 논문의 그림 목록을 판본을 붙인 주소로 받고, 질문에 쓴 번호의 원본 그림도 붙는다
+    question = "Figure 1을 넣어 정리해 주세요."
+    second = packet(question, [paper_id])
+    chat(bridge, packet_id=second, question=question, session_id=first["session_id"])
+    figure, text = runs(fake_log)[-1]["message"]["message"]["content"]
+    assert figure["type"] == "image"
+    assert "## 원문을 붙인 논문의 그림" in text["text"] and "### 논문 1. " in text["text"]
+    assert f"- paperloom-figure:{version}/1 · p.1 · Figure 1. Synthetic bar chart with three bars." in text["text"]
+    assert "- 이 메시지에 붙인 이미지 가운데 1번째: 논문 1(" in text["text"] and ")의 Figure 1(p.1) 원본 그림." in text["text"]
+    # 목록은 대화마다 한 번이다
+    chat(bridge, packet_id=second, question="한 번 더요.", session_id=first["session_id"])
+    assert runs(fake_log)[-1]["message"]["message"]["content"] == [{"type": "text", "text": "한 번 더요."}]
 
 
 SKILLS = ["distill-paper", "explore-literature", "review-paper"]

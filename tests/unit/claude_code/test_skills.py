@@ -25,6 +25,15 @@ def test_skills_open_only_web_search_and_academic_sites_and_tool_skills_wait_for
         assert "$ARGUMENTS" in text, skill.name  # 인자를 본문에 넣는다(넣지 않으면 Claude Code가 끝에 덧붙인다)
 
 
+def test_every_skill_says_what_to_read_in_a_project_conversation():
+    """프로젝트 대화(2026-11-30 사용자 요청)의 근거는 지침과 여러 논문의 카드, 사용자가 붙인 원문이다(context.export의 프로젝트
+    Markdown). 범위 칸이 없으니 스킬마다 그때 무엇을 읽고, 원문이 없으면 @로 붙여 달라고 하는지 적는다."""
+    for name in load():
+        text = (SOURCE / name / "SKILL.md").read_text(encoding="utf-8")
+        assert "## 프로젝트 대화에서" in text and '"프로젝트 문맥과 질문"' in text, name
+        assert '"원문 (사용자가 붙인 논문)"' in text or "원문을 붙인 논문" in text, name
+
+
 def test_crlf_files_are_read_too(tmp_path):
     (tmp_path / "x").mkdir()
     (tmp_path / "x" / "SKILL.md").write_bytes(

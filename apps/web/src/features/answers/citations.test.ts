@@ -70,7 +70,8 @@ describe("splitCitations", () => {
   });
 
   it("번호가 없거나 링크 문법이면 바꾸지 않는다", () => {
-    expect(splitCitations("근거 없음 [a] [근거 1000]")).toBeNull();
+    // 번호는 네 자리까지다(프로젝트 대화는 프로젝트 모든 논문의 쪽마다 근거라 999를 넘는다, 2026-11-30)
+    expect(splitCitations("근거 없음 [a] [근거 10000]")).toBeNull();
     expect(splitCitations("[1](https://example.com)", { legacy: true })).toBeNull();
   });
 

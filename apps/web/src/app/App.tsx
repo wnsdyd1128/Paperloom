@@ -50,8 +50,10 @@ export function App() {
         </Suspense>
       ) : (
         <LibraryShell
-          view={route.kind}
+          view={route.kind === "project" ? "projects" : route.kind}
+          projectId={route.kind === "project" ? route.projectId : null}
           onView={(view) => view !== route.kind && navigate({ kind: view })}
+          onOpenProject={(projectId) => navigate(projectId ? { kind: "project", projectId } : { kind: "projects" })}
           onOpenPaper={(paper) => navigate(readerRoute(paper.paper_id, paper.current_version.version_id))}
           // 원문 위 대화는 그 위치(anchor)를 열고 그 자리 창을, 사이드바 대화는 사이드바 대화를 연다.
           onOpenConversation={(conversation) =>

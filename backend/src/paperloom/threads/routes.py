@@ -61,9 +61,12 @@ def build_router(service: ThreadService) -> APIRouter:
         return Response(status_code=204)
 
     # 사이드바 "Claude와 대화"의 대화 이름 바꾸기·지우기 (2026-10-02 사용자 요청)
-    @router.get("/chat-sessions", summary="논문의 대화 이름")
-    def list_session_titles(paper_id: str) -> SessionTitleList:
-        return SessionTitleList(sessions=service.titles(paper_id))
+    @router.get("/chat-sessions", summary="논문·프로젝트의 대화 이름")
+    def list_session_titles(paper_id: str | None = None, project_id: str | None = None) -> SessionTitleList:
+        """논문(paper_id) 또는 프로젝트(project_id, 프로젝트 화면의 대화) 가운데 하나를 준다."""
+        if (paper_id is None) == (project_id is None):
+            raise ApiError(422, "INVALID_REQUEST", "논문(paper_id)이나 프로젝트(project_id) 가운데 하나만 주세요.")
+        return SessionTitleList(sessions=service.titles(paper_id, project_id))
 
     @router.put("/chat-sessions/{session_id}/title", summary="대화 이름 바꾸기", responses=errors("NOT_FOUND"))
     def rename_session(session_id: str, body: SessionTitleIn) -> SessionTitle:

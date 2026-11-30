@@ -23,10 +23,12 @@ def build_router(service: AnswerService) -> APIRouter:
         paper_id: str | None = None,
         session_id: str | None = None,
         origin: Origin | None = None,
+        project_id: str | None = None,
         limit: Annotated[int, Query(ge=1, le=MAX_LIST)] = 20,
     ) -> AnswerList:
-        """paper_id: 그 논문을 출처로 둔 packet의 답변(Reader 대화 탭의 대화 목록). session_id: 한 대화."""
-        return AnswerList(answers=service.list(packet_id, limit, paper_id=paper_id, session_id=session_id, origin=origin))
+        """paper_id: 그 논문을 출처로 둔 packet의 답변(Reader 대화 탭의 대화 목록, 프로젝트 대화는 빼고). session_id: 한 대화.
+        project_id: 그 프로젝트 대화의 답변(프로젝트 화면의 대화 목록)."""
+        return AnswerList(answers=service.list(packet_id, limit, paper_id=paper_id, session_id=session_id, origin=origin, project_id=project_id))
 
     @router.post("/context-packets/{packet_id}/answers", status_code=201, summary="대화 답변 저장", responses=errors("NOT_FOUND", "INVALID_TRANSITION"))
     def save_chat_answer(packet_id: str, body: ChatAnswerIn, response: Response) -> AnswerOut:

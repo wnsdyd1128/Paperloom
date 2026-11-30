@@ -111,7 +111,8 @@ export function AnswerMarkdown({ markdown, canCite, onCite, onPage, onOpenArtifa
   return (
     <div className="markdown">
       <Markdown
-        remarkPlugins={[remarkGfm, remarkMath, remarkInlineMathTags, remarkOutsideEvidence, [remarkCitations, { legacy: isLegacyAnswer(markdown) }]]}
+        // 물결표 하나(3~6개, 10.6~14.4초)는 한국어의 범위 표기라 취소선으로 읽지 않는다. 취소선은 ~~두 개~~만
+        remarkPlugins={[[remarkGfm, { singleTilde: false }], remarkMath, remarkInlineMathTags, remarkOutsideEvidence, [remarkCitations, { legacy: isLegacyAnswer(markdown) }]]}
         // 만드는 중에는 낱말마다 감싸 하나씩 나타나게 한다(수식을 그린 뒤라 KaTeX 글은 건드리지 않는다)
         rehypePlugins={streaming ? [rehypeKatex, rehypeStreamWords] : [rehypeKatex]}
         components={components}
