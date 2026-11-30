@@ -135,10 +135,11 @@ print("코드는 코드로")
 
 
 def figure_artifacts(text: str) -> str:
-    """받은 "이 논문의 그림" 목록의 번호로 원본 그림을 넣은 HTML·문서 아티팩트. 목록에 없는 번호 99도 하나 넣는다."""
-    labels = re.findall(r"^- paperloom-figure:(\w+) ·", text, re.MULTILINE)
-    images = "".join(f'<img class="figure" src="paperloom-figure:{label}" alt="Figure {label}">' for label in labels)
-    markdown = "\n\n".join(f"![Figure {label}](paperloom-figure:{label})" for label in labels)
+    """받은 그림 목록의 주소로 원본 그림을 넣은 HTML·문서 아티팩트. 목록에 없는 번호 99도 하나 넣는다. 프로젝트 대화의 목록은 주소에
+    판본이 붙어 있다(paperloom-figure:<판본>/1)."""
+    found = re.findall(r"^- paperloom-figure:((?:[0-9a-f-]{36}/)?(\w+)) ·", text, re.MULTILINE)
+    images = "".join(f'<img class="figure" src="paperloom-figure:{address}" alt="Figure {label}">' for address, label in found)
+    markdown = "\n\n".join(f"![Figure {label}](paperloom-figure:{address})" for address, label in found)
     return (
         '```artifact type="html" title="그림 슬라이드"\n'
         f'<!DOCTYPE html><html><body><h1>원본 그림</h1>{images}<img id="missing" src="paperloom-figure:99" alt="Figure 99"></body></html>\n'

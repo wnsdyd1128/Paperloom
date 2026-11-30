@@ -4,6 +4,42 @@
   position: relative;
 }
 
+/* 입력칸 `@`의 원문 붙이기 목록 (mentionCommand.ts): `/` 스킬 목록(.chat-skills)과 같은 자리·모양이고, 머리에 무엇을 하는지 적는다 */
+.chat-mentions ul {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.chat-skills.chat-mentions li {
+  grid-template-columns: 1fr auto;
+  align-items: baseline;
+}
+
+.chat-skills.chat-mentions li[aria-disabled="true"] {
+  color: var(--color-neutral-600);
+  cursor: default;
+}
+
+.chat-mentions-head {
+  margin: 0;
+  padding: 4px 8px 2px;
+  color: var(--color-neutral-600);
+  font-size: var(--text-xs);
+}
+
+.chat-mention-title {
+  display: -webkit-box;
+  overflow: hidden;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 2;
+}
+
+.chat-mention-meta {
+  color: var(--color-neutral-600);
+  white-space: nowrap;
+}
+
 .full-text-picker {
   flex: none;
 }

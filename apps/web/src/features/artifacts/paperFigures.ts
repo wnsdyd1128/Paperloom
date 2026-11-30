@@ -4,11 +4,13 @@
  * 그림 번호로 `paperloom-figure:3`을 이미지 주소로 쓰고(브리지 규칙, backend integrations/claude_code/cli.py), 창은 그리기 전에
  * 그 주소를 Core가 원문에서 잘라 그린 PNG의 data: URL로 바꾼다(backend reading/numbered_figures.py). CSP가 data: 이미지를
  * 허용하므로 그림이 문서 안에 들어간다. 찾지 못한 그림은 그 사실을 적은 자리 그림이 된다.
- * 번호는 지금 보고 있는 판본에서 찾는다(답을 만든 판본과 다를 수 있다).
+ * 번호만 쓴 주소는 지금 보고 있는 판본에서 찾는다(답을 만든 판본과 다를 수 있다). 프로젝트 대화는 여러 논문의 그림이라 주소에
+ * 판본을 붙인다(`paperloom-figure:<판본 ID>/3`, 2026-11-30 사용자 요청 "그림도 받으면 되잖아"): 그 판본에서 찾는다.
  */
 
 export const FIGURE_SCHEME = "paperloom-figure:";
-const REFERENCE = /paperloom-figure:([A-Za-z]?\d+)(?!\w)/g;
+// 판본 ID(UUID)/번호 또는 번호. 번호 뒤에 낱말 글자·`/`·`-`가 이어지면 그림 주소가 아니다(틀린 판본 주소의 앞 조각을 번호로 읽지 않게)
+const REFERENCE = /paperloom-figure:(?:([0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})\/)?([A-Za-z]?\d+)(?![\w/-])/g;
 const SCALE = 2; // 슬라이드에 크게 보여도 흐리지 않게
 
 /** 참조("paperloom-figure:3") → 그림의 data: URL(찾지 못했으면 자리 그림) */
@@ -24,10 +26,18 @@ export function withFigureImages(content: string, images: FigureImages): string 
   return images.size === 0 ? content : content.replace(REFERENCE, (reference) => images.get(reference) ?? reference);
 }
 
-/** 글의 그림 참조마다 그림을 받는다. 실패하지 않는다: 받지 못한 그림(판본을 모름, 없는 번호, 연결 실패)은 자리 그림이다 */
+/**
+ * 글의 그림 참조마다 그림을 받는다. 판본을 붙인 참조는 그 판본에서, 번호만 쓴 참조는 versionId에서 찾는다. 실패하지 않는다: 받지
+ * 못한 그림(판본을 모름, 없는 번호, 연결 실패)은 자리 그림이다
+ */
 export async function loadFigureImages(versionId: string | null, content: string): Promise<FigureImages> {
   const references = figureReferences(content);
-  const images = await Promise.all(references.map((reference) => figureImage(versionId, reference.slice(FIGURE_SCHEME.length))));
+  const images = await Promise.all(
+    references.map((reference) => {
+      const [, version, label] = new RegExp(REFERENCE.source).exec(reference)!;
+      return figureImage(version ?? versionId, label);
+    }),
+  );
   return new Map(references.map((reference, index) => [reference, images[index]]));
 }
 

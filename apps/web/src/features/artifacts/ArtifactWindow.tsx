@@ -21,7 +21,8 @@ type Link =
  * HTML·SVG·Mermaid·React는 격리 iframe(frameDocument.ts)에서, 문서는 답과 같은 Markdown으로, 코드는 글자 그대로 보인다.
  * 미리 보기와 코드를 오가고, 코드를 복사하거나 파일로 내려받는다. Esc나 닫기 단추로 닫으면 읽던 자리가 그대로다.
  * 링크 만들기는 페이지 파일을 Core에 쓰고 새 탭에서 여는 링크와 그 파일 경로를 보인다(claude.ai 게시 대신, standalone.ts).
- * 논문 그림 참조(paperloom-figure:N)는 versionId 판본의 원본 그림으로 바꿔 그린다(paperFigures.ts). 미리 보기·내려받기·링크는
+ * 논문 그림 참조(paperloom-figure:N)는 versionId 판본의 원본 그림으로 바꿔 그린다(paperFigures.ts). 판본을 붙인 참조
+ * (paperloom-figure:<판본>/N, 프로젝트 대화)는 그 판본에서 찾으므로 versionId가 없는 프로젝트 화면에서도 그려진다. 미리 보기·내려받기·링크는
  * 그림을 담고, 코드 보기·복사는 쓴 그대로다. 다른 아티팩트를 열면 창을 새로 만든다(부르는 쪽이 key를 바꾼다).
  */
 export function ArtifactWindow({ artifact, versionId, onClose }: Readonly<{ artifact: Artifact; versionId: string | null; onClose: () => void }>) {

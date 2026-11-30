@@ -32,6 +32,7 @@ import { invokedSkill, matchingSkills, skillPrompt, skillQuery, splitSkill } fro
 import { SkillChip } from "./SkillChip";
 import { MOTION_STYLE, StreamingAnswer } from "./StreamingAnswer";
 import { FullTextPicker } from "./FullTextPicker";
+import { matchingPapers, mentionAt, withoutMention } from "./mentionCommand";
 import { type ChatScope, planProjectTurn, planTurn, sentFullText } from "./turnPlan";
 
 /**
@@ -70,7 +71,7 @@ export type ChatProjectPaper = Readonly<{ paperId: string; title: string }>;
 
 /**
  * 대화가 딸린 곳. 논문은 Reader 사이드바 대화(범위 논문 본문·현재 쪽, 고른 위치 붙이기, 스킬), 프로젝트는 프로젝트 화면 대화
- * (2026-11-30 사용자 요청: 지침과 논문 카드를 늘 보내고, 사용자가 원문을 붙인 논문만 그 본문을 보낸다).
+ * (2026-11-30 사용자 요청: 지침과 논문 카드를 늘 보내고, 사용자가 원문을 붙인 논문만 그 본문을 보낸다. 스킬도 쓴다).
  */
 export type ChatOwner =
   | Readonly<{
@@ -132,8 +133,9 @@ const LIST_LIMIT = 200;
  * "B+C", skillCommand.ts). 스킬 질문은 범위와 상관없이 논문 본문과 함께 보낸다(스킬이 논문 전체를 읽는다).
  * 고른 스킬 이름은 입력칸 앞의 칩이 되고 글에는 인자만 남는다(SkillChip.tsx, 2026-11-19 사용자 요청). ×나 맨 앞에서
  * Backspace로 뺀다. 보낼 때 `/이름 인자`로 합친다. 보낸 질문 말풍선에서도 스킬 이름은 칩으로 보인다.
- * 프로젝트 화면의 대화(owner.kind "project", 2026-11-30)도 이 칸이다: 범위·고른 위치·스킬 대신 "원문 붙이기"(FullTextPicker.tsx)로
- * 그 논문의 본문을 함께 보낸다(planProjectTurn).
+ * 프로젝트 화면의 대화(owner.kind "project", 2026-11-30)도 이 칸이다: 범위·고른 위치 대신 "원문 붙이기"(FullTextPicker.tsx)나 입력칸의
+ * `@`(mentionCommand.ts, 2026-11-30 사용자 요청)로 고른 논문의 본문을 함께 보낸다(planProjectTurn). 스킬도 쓴다: 범위를 바꾸지 않고
+ * 지침·카드와 붙인 원문으로 보내며, 논문 한 편을 읽는 스킬은 원문을 붙인 논문을 읽는다(각 SKILL.md의 "프로젝트 대화에서").
  */
 export function ChatPanel({ owner, bridge, request = null, visible, hiddenSessions = NO_SESSIONS, onShowCitation, onShowAnchor, onShowPage, onOpenArtifact, onDiscarded, onSessionRenamed, onSessionDeleted, onDetach }: Props) {
   // 만드는 중인 차례·답 저장 소식의 열쇠(runningTurn.ts). 논문은 논문 ID, 프로젝트는 "project:" 앞붙이
@@ -163,6 +165,10 @@ export function ChatPanel({ owner, bridge, request = null, visible, hiddenSessio
   const [skillIndex, setSkillIndex] = useState(0); // `/` 목록에서 고른 줄
   const [skillsClosed, setSkillsClosed] = useState<string | null>(null); // Esc로 목록을 닫은 때의 입력칸 글
   const [skillChip, setSkillChip] = useState<string | null>(null); // 입력칸 앞 칩의 스킬 이름
+  const [caret, setCaret] = useState(0); // 입력칸의 글자 자리(`@` 목록이 그 앞의 낱말을 본다)
+  const [mentionIndex, setMentionIndex] = useState(0); // `@` 목록에서 고른 줄
+  const [mentionsClosed, setMentionsClosed] = useState<string | null>(null); // Esc로 `@` 목록을 닫은 때의 입력칸 글
+  const caretTo = useRef<number | null>(null); // `@`로 논문을 고른 뒤 둘 글자 자리
   const { preferences } = usePreferences();
   const [error, setError] = useState<string | null>(null);
   // 끝난 차례의 결과: 입력칸 위 상태 줄이 잠깐 보인다
@@ -265,10 +271,10 @@ export function ChatPanel({ owner, bridge, request = null, visible, hiddenSessio
     wasVisible.current = visible;
   }, [visible]);
 
-  // 브리지가 준비되면 스킬 목록을 받는다(브리지를 다시 켜면 다시 받는다). 스킬은 논문 한 편을 읽는 일이라 프로젝트 대화에는 없다
+  // 브리지가 준비되면 스킬 목록을 받는다(브리지를 다시 켜면 다시 받는다). 프로젝트 대화도 같은 스킬이다(2026-11-30 사용자 요청)
   const bridgeReady = bridge.health !== "checking" && bridge.health?.ready === true;
   useEffect(() => {
-    if (!bridgeReady || owner.kind !== "paper") return;
+    if (!bridgeReady) return;
     let live = true;
     void bridge
       .resolveUrl()
@@ -288,6 +294,13 @@ export function ChatPanel({ owner, bridge, request = null, visible, hiddenSessio
     setSkillChip(split.skill.name);
     setQuestion(split.rest);
   }, [question, skills]);
+
+  // `@`로 논문을 고르면 지운 `@낱말` 자리에 글자 자리를 둔다(글을 바꾸면 브라우저는 글 끝으로 옮긴다)
+  useLayoutEffect(() => {
+    if (caretTo.current === null) return;
+    inputRef.current?.setSelectionRange(caretTo.current, caretTo.current);
+    caretTo.current = null;
+  }, [question]);
 
   // 갈래면 이어받은 차례도 대화의 일부다(모델이 그 차례를 안다). 범위 본문을 다시 보낼지도 그것까지 보고 정한다.
   const { inherited, own } = conversationTurns(answers, session, links, fork && { parent: fork.parent, at: fork.at });
@@ -450,22 +463,52 @@ export function ChatPanel({ owner, bridge, request = null, visible, hiddenSessio
   const chipSkill = skills.find((skill) => skill.name === skillChip) ?? null;
   const typedSkill = chipSkill ?? (skillOptions.length === 0 ? invokedSkill(question.trim(), skills) : null);
 
+  const skillNote =
+    owner.kind === "paper"
+      ? "논문 본문과 함께 보냅니다"
+      : fullText.length > 0 || sentText.size > 0
+        ? "지침·카드와 붙인 원문으로 실행합니다"
+        : "원문 없이 지침·카드로 실행합니다 · 논문을 읽는 스킬은 @로 원문을 붙이세요";
+
+  // 프로젝트 대화: 글자 자리 앞의 `@낱말`로 원문을 붙일 논문을 고른다. Esc로 닫으면 그 글이 바뀔 때까지 닫아 둔다
+  const mention = owner.kind === "project" && mentionsClosed !== question ? mentionAt(question, caret) : null;
+  const mentionOptions = mention && owner.kind === "project" ? mentionChoices(owner.papers, mention.query, fullText, sentText) : [];
+  const activeMention = Math.min(mentionIndex, Math.max(0, mentionOptions.length - 1));
+
   const pickSkill = (skill: ChatSkill) => {
     setQuestion(`/${skill.name} `);
     setSkillIndex(0);
     inputRef.current?.focus();
   };
 
-  /** 스킬 목록이 떠 있으면 ↑↓·Enter·Tab·Esc를 목록이 받는다 */
-  const onSkillKey = (event: KeyboardEvent<HTMLTextAreaElement>): boolean => {
-    if (skillOptions.length === 0 || event.nativeEvent.isComposing) return false;
+  /** 고른 논문의 원문을 붙이고 `@낱말`을 글에서 지운다. 붙일 수 없는 줄(붙임·보냄·한도)은 고르지 못한다 */
+  const pickMention = (choice: MentionChoice) => {
+    if (!mention || choice.blocked) return;
+    const next = withoutMention(question, mention);
+    caretTo.current = next.caret;
+    setCaret(next.caret);
+    setQuestion(next.text);
+    setMentionIndex(0);
+    setFullText((current) => [...current, choice.paper.paperId]);
+    inputRef.current?.focus();
+  };
+
+  /** `/` 스킬 목록이나 `@` 논문 목록이 떠 있으면 ↑↓·Enter·Tab·Esc를 목록이 받는다 */
+  const onListKey = (event: KeyboardEvent<HTMLTextAreaElement>): boolean => {
+    const list =
+      skillOptions.length > 0
+        ? { count: skillOptions.length, active: activeSkill, move: setSkillIndex, pick: () => pickSkill(skillOptions[activeSkill]), close: () => setSkillsClosed(question) }
+        : mentionOptions.length > 0
+          ? { count: mentionOptions.length, active: activeMention, move: setMentionIndex, pick: () => pickMention(mentionOptions[activeMention]), close: () => setMentionsClosed(question) }
+          : null;
+    if (!list || event.nativeEvent.isComposing) return false;
     if (event.key === "ArrowDown" || event.key === "ArrowUp") {
-      setSkillIndex((activeSkill + (event.key === "ArrowDown" ? 1 : skillOptions.length - 1)) % skillOptions.length);
+      list.move((list.active + (event.key === "ArrowDown" ? 1 : list.count - 1)) % list.count);
     } else if (event.key === "Enter" || event.key === "Tab") {
-      pickSkill(skillOptions[activeSkill]);
+      list.pick();
     } else if (event.key === "Escape") {
       event.stopPropagation(); // 본문의 Esc(고른 표시 지우기)로 가지 않는다
-      setSkillsClosed(question);
+      list.close();
     } else {
       return false;
     }
@@ -488,7 +531,7 @@ export function ChatPanel({ owner, bridge, request = null, visible, hiddenSessio
   };
 
   const onKeyDown = (event: KeyboardEvent<HTMLTextAreaElement>) => {
-    if (onSkillKey(event)) return;
+    if (onListKey(event)) return;
     // 글 맨 앞에서 Backspace는 앞의 스킬 칩을 뺀다
     const input = event.currentTarget;
     if (event.key === "Backspace" && skillChip && input.selectionStart === 0 && input.selectionEnd === 0 && !event.nativeEvent.isComposing) {
@@ -700,9 +743,32 @@ export function ChatPanel({ owner, bridge, request = null, visible, hiddenSessio
             ))}
           </ul>
         )}
+        {mentionOptions.length > 0 && (
+          <div className="chat-skills chat-mentions">
+            <p className="chat-mentions-head">원문 붙이기 · 고른 논문의 본문을 이 질문과 함께 보냅니다(한 번에 {MAX_FULL_TEXT}편까지)</p>
+            <ul id="chat-mention-list" role="listbox" aria-label="원문을 붙일 논문">
+              {mentionOptions.map((choice, index) => (
+                <li
+                  key={choice.paper.paperId}
+                  id={`chat-mention-${choice.paper.paperId}`}
+                  role="option"
+                  aria-selected={index === activeMention}
+                  aria-disabled={choice.blocked !== null || undefined}
+                  className={index === activeMention ? "is-active" : undefined}
+                  title={choice.paper.title}
+                  onMouseDown={(event) => event.preventDefault()} // 누르는 동안 입력칸 포커스를 잃지 않게 한다
+                  onClick={() => pickMention(choice)}
+                >
+                  <span className="chat-mention-title">{choice.paper.title}</span>
+                  {choice.blocked && <span className="chat-mention-meta">{choice.blocked}</span>}
+                </li>
+              ))}
+            </ul>
+          </div>
+        )}
         {typedSkill && (
           <p className="chat-skill-note" role="status">
-            /{typedSkill.name} 스킬: 논문 본문과 함께 보냅니다
+            /{typedSkill.name} 스킬: {skillNote}
             {typedSkill.tools.length > 0 ? " · 검색어가 웹 검색으로 나갑니다" : ""}
           </p>
         )}
@@ -772,15 +838,22 @@ export function ChatPanel({ owner, bridge, request = null, visible, hiddenSessio
               aria-label="질문"
               rows={1} // 높이는 글을 따라 promptBox.ts가 정한다(잴 때 한 줄부터)
               value={question}
-              placeholder={
-                chipSkill ? chipSkill.argument_hint || "덧붙일 말 없이 보내도 됩니다" : skills.length > 0 ? "무엇이든 질문하세요 (/로 스킬)" : "무엇이든 질문하세요"
+              placeholder={chipSkill ? chipSkill.argument_hint || "덧붙일 말 없이 보내도 됩니다" : inputHint(skills.length > 0, owner.kind === "project")}
+              aria-controls={skillOptions.length > 0 ? "chat-skill-list" : mentionOptions.length > 0 ? "chat-mention-list" : undefined}
+              aria-activedescendant={
+                skillOptions.length > 0
+                  ? `chat-skill-${skillOptions[activeSkill].name}`
+                  : mentionOptions.length > 0
+                    ? `chat-mention-${mentionOptions[activeMention].paper.paperId}`
+                    : undefined
               }
-              aria-controls={skillOptions.length > 0 ? "chat-skill-list" : undefined}
-              aria-activedescendant={skillOptions.length > 0 ? `chat-skill-${skillOptions[activeSkill].name}` : undefined}
               onChange={(event) => {
                 setQuestion(event.target.value);
+                setCaret(event.target.selectionStart);
                 setSkillIndex(0);
+                setMentionIndex(0);
               }}
+              onSelect={(event) => setCaret(event.currentTarget.selectionStart)}
               onKeyDown={onKeyDown}
               onPaste={onPaste}
             />
@@ -1059,8 +1132,11 @@ function ProjectChatGuide() {
       <ul>
         <li>질문마다 지침과 모든 카드를 함께 보냅니다. 카드가 없는 논문은 제목만 보냅니다.</li>
         <li>
-          카드에 없는 내용은 아래 <strong>원문 붙이기</strong>로 그 논문의 본문을 함께 보냅니다(논문마다 앞쪽부터 {preferences.paper_text_chars.toLocaleString("ko-KR")}자, 한
-          번에 {MAX_FULL_TEXT}편까지). 같은 대화에 한 번 보낸 원문은 다시 보내지 않습니다.
+          카드에 없는 내용은 아래 <strong>원문 붙이기</strong>나 입력칸의 <strong>@</strong>로 그 논문의 본문을 함께 보냅니다(논문마다 앞쪽부터{" "}
+          {preferences.paper_text_chars.toLocaleString("ko-KR")}자, 한 번에 {MAX_FULL_TEXT}편까지). 같은 대화에 한 번 보낸 원문은 다시 보내지 않습니다.
+        </li>
+        <li>
+          입력칸을 <strong>/</strong>로 시작하면 스킬을 부릅니다. 논문 한 편을 읽는 스킬(쉽게 풀어 정리·메타 심사)은 원문을 붙인 논문을 읽습니다.
         </li>
         <li>답의 "근거 3¶2" 같은 근거 표시를 누르면 그 논문의 원문 문단이 열립니다.</li>
       </ul>
@@ -1069,6 +1145,24 @@ function ProjectChatGuide() {
 }
 
 const REGION_LABELS: Readonly<Record<string, string>> = { figure: "그림", table: "표", equation: "수식", generic: "영역" };
+
+/** 입력칸의 자리 표시 글: 쓸 수 있는 `/`·`@`를 알린다 */
+function inputHint(hasSkills: boolean, mentions: boolean): string {
+  const hints = [...(hasSkills ? ["/로 스킬"] : []), ...(mentions ? ["@로 원문"] : [])];
+  return hints.length > 0 ? `무엇이든 질문하세요 (${hints.join(", ")})` : "무엇이든 질문하세요";
+}
+
+/** `@` 목록의 줄. blocked는 붙일 수 없는 까닭(이미 붙임·이 대화에 보냄·한도)이다 */
+type MentionChoice = Readonly<{ paper: ChatProjectPaper; blocked: string | null }>;
+
+/** 친 낱말에 맞는 논문. 붙일 수 있는 논문을 먼저, 붙일 수 없는 논문을 까닭과 함께 뒤에 둔다(원문 붙이기 목록과 같은 규칙) */
+function mentionChoices(papers: readonly ChatProjectPaper[], query: string, chosen: readonly string[], sent: ReadonlySet<string>): readonly MentionChoice[] {
+  const choices = matchingPapers(papers, query).map((paper) => ({
+    paper,
+    blocked: chosen.includes(paper.paperId) ? "붙임" : sent.has(paper.paperId) ? "이 대화에 보냄" : chosen.length >= MAX_FULL_TEXT ? `한 번에 ${MAX_FULL_TEXT}편까지` : null,
+  }));
+  return [...choices.filter((choice) => choice.blocked === null), ...choices.filter((choice) => choice.blocked !== null)];
+}
 
 function packetQuote(packet: ContextPacket): AnswerContext[] {
   return packet.evidence

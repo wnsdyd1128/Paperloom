@@ -40,7 +40,7 @@ def attachment_note(first: int, figures: list[dict], user_images: int, skipped: 
     """메시지에 붙인 그림을 알리는 글. 이미지는 first번째부터 원본 그림(figures, 붙인 차례), 사용자 이미지 차례로 붙어 있다.
     skipped: 질문에 썼지만 붙이지 않은 그림 (번호, 이유). 붙인 것도 뺀 것도 없으면 빈 글이다."""
     lines = [
-        f"- 이 메시지에 붙인 이미지 가운데 {first + index}번째: 이 논문의 Figure {figure['label']}(p.{figure['page_index'] + 1}) 원본 그림. "
+        f"- 이 메시지에 붙인 이미지 가운데 {first + index}번째: {figure.get('owner') or '이 논문'}의 Figure {figure['label']}(p.{figure['page_index'] + 1}) 원본 그림. "
         "원문 PDF에서 잘라 낸 그림입니다."
         for index, figure in enumerate(figures)
     ]

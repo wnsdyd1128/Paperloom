@@ -214,6 +214,110 @@ test("프로젝트 대화: 지침과 카드로 묻고, 원문을 붙이면 그 �
   expect(left).toHaveLength(0);
 });
 
+test("프로젝트 대화의 @와 스킬: @로 원문을 붙이고, /로 부른 스킬은 지침·카드와 붙인 원문 뒤 마지막에 명령을 둔다", async ({ page }, testInfo) => {
+  // 2026-11-30 사용자 요청: 프로젝트 대화에서도 스킬을 쓰고, 입력칸에 @를 치면 원문 붙이기가 뜬다
+  test.skip(testInfo.project.name !== "dpr-1", "프로젝트 화면은 DPR과 무관하다");
+  const digital = await uploadPdf(page, pdf("text-digital.pdf"), "text-digital.pdf");
+  const mixed = await uploadPdf(page, pdf("text-mixed.pdf"), "text-mixed.pdf");
+  await extracted(page, digital.paperId);
+  await extracted(page, mixed.paperId);
+  const project = await (await page.request.post("/api/v1/projects", { data: { name: `E2E 스킬 ${Date.now()}` } })).json();
+  await page.request.post(`/api/v1/projects/${project.project_id}/papers`, { data: { paper_ids: [digital.paperId, mixed.paperId] } });
+
+  await page.goto(`/projects/${project.project_id}`);
+  const chat = page.getByRole("complementary", { name: "프로젝트 대화" });
+  const input = chat.getByRole("textbox", { name: "질문" });
+  const mentions = chat.getByRole("listbox", { name: "원문을 붙일 논문" });
+  const chips = chat.getByLabel("원문을 붙인 논문");
+  const note = chat.locator(".chat-skill-note");
+  await expect(input).toHaveAttribute("placeholder", "무엇이든 질문하세요 (/로 스킬, @로 원문)");
+
+  // 1) 원문을 붙이지 않은 스킬은 지침·카드로만 돈다고 알린다
+  await input.fill("/review-paper ");
+  await expect(chat.locator(".chat-skill-chip")).toHaveText("/review-paper");
+  await expect(note).toHaveText("/review-paper 스킬: 원문 없이 지침·카드로 실행합니다 · 논문을 읽는 스킬은 @로 원문을 붙이세요 · 검색어가 웹 검색으로 나갑니다");
+  await input.press("Backspace"); // 칩을 뺀다
+  await expect(chat.locator(".chat-skill-chip")).toHaveCount(0);
+
+  // 2) @낱말: 제목에 맞는 논문만 뜨고, Enter로 고르면 그 낱말을 지우고 원문 칩을 붙인다
+  await input.fill("두 논문 @dig");
+  await expect(mentions.getByRole("option")).toHaveText([/fixture digital/]);
+  await input.press("Enter");
+  await expect(mentions).toHaveCount(0);
+  await expect(input).toHaveValue("두 논문 ");
+  await expect(chips).toContainText("fixture digital");
+  // @만 치면 모든 논문이 뜬다: 붙일 수 있는 논문이 먼저이고, 이미 붙인 논문은 뒤에서 고르지 못한다
+  await input.pressSequentially("@");
+  await expect(mentions.getByRole("option")).toHaveCount(2);
+  await expect(mentions.getByRole("option").first()).toContainText("fixture mixed");
+  await expect(mentions.getByRole("option").first()).toHaveAttribute("aria-selected", "true");
+  await expect(mentions.getByRole("option").last()).toHaveAttribute("aria-disabled", "true");
+  await input.press("Escape"); // 닫으면 글을 바꿀 때까지 닫혀 있다
+  await expect(mentions).toHaveCount(0);
+  await input.pressSequentially("m");
+  await mentions.getByRole("option", { name: /fixture mixed/ }).click(); // 눌러도 고른다
+  await expect(chips.getByRole("listitem")).toHaveCount(2);
+  await expect(input).toHaveValue("두 논문 ");
+  await expect(input).toBeFocused();
+  await chips.getByRole("button", { name: /fixture mixed.* 원문 빼기$/ }).click();
+  await expect(chips.getByRole("listitem")).toHaveCount(1);
+
+  // 3) /로 고른 스킬은 붙인 원문과 함께 보내고, 명령을 마지막 글 블록에 둔다. 그 차례에만 스킬의 도구를 켠다
+  await input.fill("/");
+  await expect(chat.getByRole("listbox", { name: "스킬" }).getByRole("option")).toHaveCount(3);
+  await input.fill("/rev");
+  await input.press("Tab");
+  await expect(chat.locator(".chat-skill-chip")).toHaveText("/review-paper");
+  await expect(note).toHaveText("/review-paper 스킬: 지침·카드와 붙인 원문으로 실행합니다 · 검색어가 웹 검색으로 나갑니다");
+  await input.fill("Q1");
+  const before = fakeRuns().length;
+  await input.press("Enter");
+  const turn = chat.locator(".chat-turn:not(.is-pending)").last();
+  await expect(turn.locator(".chat-prompt-skill")).toHaveText("/review-paper", { timeout: 30_000 });
+  await expect(turn.locator(".chat-full-text")).toContainText("fixture digital");
+  const [run] = fakeRuns().slice(before);
+  const content = run.message.message.content;
+  expect(content.at(-1)).toEqual({ type: "text", text: "/review-paper Q1" });
+  expect(content.at(-2)!.text).toContain("## 원문 (사용자가 붙인 논문)");
+  expect(run.args[run.args.indexOf("--tools") + 1]).toBe("Skill,WebSearch,WebFetch");
+
+  expect((await page.request.delete(`/api/v1/projects/${project.project_id}`)).status()).toBe(204);
+});
+
+test("프로젝트 대화의 아티팩트: 원문을 붙인 논문의 그림 주소에 판본이 붙어, 프로젝트 화면에서도 원본 그림을 그린다", async ({ page }, testInfo) => {
+  // 2026-11-30 사용자 요청 "그림도 받으면 되잖아": 프로젝트 화면의 아티팩트 창은 보고 있는 판본이 없으므로 주소가 판본을 든다
+  test.skip(testInfo.project.name !== "dpr-1", "프로젝트 화면은 DPR과 무관하다");
+  const figures = await uploadPdf(page, pdf("figures.pdf"), "figures.pdf"); // "Figure 1. Synthetic bar chart with three bars."
+  await extracted(page, figures.paperId);
+  const project = await (await page.request.post("/api/v1/projects", { data: { name: `E2E 그림 ${Date.now()}` } })).json();
+  await page.request.post(`/api/v1/projects/${project.project_id}/papers`, { data: { paper_ids: [figures.paperId] } });
+
+  await page.goto(`/projects/${project.project_id}`);
+  const chat = page.getByRole("complementary", { name: "프로젝트 대화" });
+  const input = chat.getByRole("textbox", { name: "질문" });
+  await input.fill("@");
+  await input.press("Enter"); // 하나뿐인 논문의 원문을 붙인다
+  await expect(chat.getByLabel("원문을 붙인 논문").getByRole("listitem")).toHaveCount(1);
+  const before = fakeRuns().length;
+  await input.fill("(원본 그림) 발표 슬라이드에 그림을 넣어 주세요"); // 가짜 CLI가 받은 목록의 주소와 목록에 없는 번호 99를 쓴다
+  await input.press("Enter");
+  const turn = chat.locator(".chat-turn:not(.is-pending)").last();
+  await expect(turn.locator(".artifact-card")).toHaveCount(2, { timeout: 30_000 });
+  const sent = fakeRuns().slice(before)[0].message.message.content.at(-1)!.text!;
+  expect(sent).toContain("## 원문을 붙인 논문의 그림");
+  expect(sent).toContain(`- paperloom-figure:${figures.versionId}/1 · p.1 · Figure 1. Synthetic bar chart with three bars.`);
+
+  const frame = page.frameLocator(".artifact-frame");
+  await turn.getByRole("button", { name: "아티팩트 열기: 그림 슬라이드" }).click();
+  const figure = frame.locator("img.figure");
+  await expect(figure).toHaveAttribute("src", /^data:image\/png;base64,/);
+  await expect.poll(() => figure.evaluate((image: HTMLImageElement) => image.naturalWidth)).toBeGreaterThan(100);
+  await expect(frame.locator("#missing")).toHaveAttribute("src", /^data:image\/svg\+xml/); // 판본 없는 번호는 찾을 판본이 없다
+  await page.keyboard.press("Escape");
+
+  expect((await page.request.delete(`/api/v1/projects/${project.project_id}`)).status()).toBe(204);
+});
+
 test("카드 만들기를 누르고 다른 화면으로 나갔다 돌아와도 만드는 중인 카드가 보이고 남은 카드도 차례로 만든다", async ({ page }, testInfo) => {
   test.skip(testInfo.project.name !== "dpr-1", "프로젝트 화면은 DPR과 무관하다");
   // 이 실행에만 쓰는 사본 두 편(같은 글에 끝 꼬리만 달라 다른 파일이다): 카드가 없는 논문이어야 "빠진 카드 만들기"가 뜬다
