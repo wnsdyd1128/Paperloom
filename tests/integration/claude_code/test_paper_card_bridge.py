@@ -142,6 +142,8 @@ def test_the_card_run_uses_the_card_rules_without_tools_and_the_settings(core, b
     prompt = run["system_prompt"]
     assert prompt.startswith("당신은 연구자가 여러 논문을 나란히 견주도록") and "[근거 3¶2]" in prompt
     assert "1–3줄" in prompt and "100자 안팎" in prompt and "근거 1–2개" in prompt  # 비교표 칸에 맞춘 길이
+    # 한계는 기법의 기술적 약점보다 연구로서의 학술적 한계다(2026-11-30 사용자 요청)
+    assert "limitations: 연구로서의 학술적 한계" in prompt and "기술적 약점" in prompt
     assert "영어(English)로" in prompt and "요약 개인화" in prompt and "설명용 개인화" not in prompt
 
 
