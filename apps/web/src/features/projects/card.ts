@@ -47,3 +47,14 @@ export function matchesQuery(paper: Paper, query: string): boolean {
   const haystack = [paper.title, ...paper.authors].join(" ").toLowerCase();
   return words.every((word) => haystack.includes(word));
 }
+
+/**
+ * 프로젝트 화면의 검색(머리 검색 칸, 2026-11-30 사용자 요청 "프로젝트 안을 찾게"): 모든 낱말이 제목·저자·카드 글 어딘가에 있는 논문
+ * (대소문자 무시, 낱말마다 다른 칸에 있어도 된다). 카드 글은 칸에 보이는 글이다(근거 표시는 뺀다). 빈 검색어면 모두
+ */
+export function matchesProjectPaper(item: ProjectPaper, query: string): boolean {
+  const words = query.toLowerCase().split(/\s+/).filter(Boolean);
+  const lines = item.card ? CARD_FIELDS.flatMap(({ field }) => item.card!.fields[field].map(lineText)) : [];
+  const haystack = [item.paper.title, ...item.paper.authors, ...lines].join("\n").toLowerCase();
+  return words.every((word) => haystack.includes(word));
+}

@@ -1,7 +1,8 @@
 /**
  * 프로젝트 화면 (2026-11-29 사용자 요청: Claude 프로젝트처럼 논문을 묶고 그 안에서 여러 논문을 나란히 본다).
  * 이름·지침(연구 질문·정리 기준), 넣은 논문과 논문 카드 비교표. 카드는 이 PC의 Claude Code 브리지가 논문 본문 전체를 읽고
- * 만든다(구독 사용량). 한 번에 한 편씩 만들고, "빠진 카드 만들기"는 카드가 없는 논문을 차례로 만든다.
+ * 만든다(구독 사용량). 한 번에 한 편씩 만들고, "빠진 카드 만들기"는 카드가 없는 논문을 차례로 만든다. 카드를 만드는 줄은 이 화면 밖
+ * (cardQueue.ts)에 있어 다른 화면으로 넘어가도 이어지고, 돌아오면 만드는 중인 논문이 그대로 보인다(2026-11-30 사용자 요청).
  * 오른쪽은 프로젝트 대화다(2026-11-30 사용자 요청 "프로젝트에서도 대화 기능"): Reader의 대화 칸과 같은 칸이고, 지침과 카드를 늘
  * 보내며 원문은 사용자가 붙인 논문만 보낸다(ChatPanel owner "project"). 머리의 "대화"로 열고 닫는다.
  */
@@ -25,7 +26,6 @@ import {
   addPapers,
   deleteProject,
   getProject,
-  makeCard,
   MAX_INSTRUCTIONS_CHARS,
   MAX_NAME_CHARS,
   type PaperCard,
@@ -34,20 +34,25 @@ import {
   removePaper,
   updateProject,
 } from "./api";
-import { missingCards } from "./card";
-import { CardTable, type CardWork } from "./CardTable";
+import { matchesProjectPaper, missingCards } from "./card";
+import { enqueueCards, onCardMade, useCardWork } from "./cardQueue";
+import { CardTable } from "./CardTable";
 
 type State = Readonly<{ kind: "loading" }> | Readonly<{ kind: "ready"; project: Project }> | Readonly<{ kind: "missing" }> | Readonly<{ kind: "failed" }>;
 
 type Props = Readonly<{
   projectId: string;
   bridge: Bridge;
+  /** 머리 검색 칸의 글: 모든 낱말이 제목·저자·카드 글에 있는 논문만 비교표에 보인다. 비었으면 모두 */
+  query: string;
+  onClearQuery: () => void;
+  /** 그 검색어로 서재 전체(제목)를 찾는다(서재 화면으로 간다) */
+  onSearchLibrary: (query: string) => void;
   onBack: () => void;
   onOpenPaper: (paper: Paper) => void;
   onOpenCitation: (citation: Citation) => void;
 }>;
 
-const IDLE: CardWork = { making: new Set(), queued: new Set(), errors: new Map() };
 const CHAT_KEY = "paperloom.project.chat"; // 대화 칸을 닫아 두었는지(이 브라우저에서만 기억하는 편의 설정)
 
 function storedChatOpen(): boolean {
@@ -69,25 +74,43 @@ function chatOwner(project: Project): ChatOwner {
   };
 }
 
-export function ProjectPage({ projectId, bridge, onBack, onOpenPaper, onOpenCitation }: Props) {
+/** 그 논문의 카드를 바꾼 화면 상태(그 논문이 이 프로젝트에 없거나 아직 읽는 중이면 그대로) */
+function withCard(state: State, paperId: string, card: PaperCard): State {
+  if (state.kind !== "ready") return state;
+  return { kind: "ready", project: { ...state.project, papers: state.project.papers.map((item) => (item.paper.paper_id === paperId ? { ...item, card } : item)) } };
+}
+
+export function ProjectPage({ projectId, bridge, query, onClearQuery, onSearchLibrary, onBack, onOpenPaper, onOpenCitation }: Props) {
   const [state, setState] = useState<State>({ kind: "loading" });
-  const [work, setWork] = useState<CardWork>(IDLE);
+  const work = useCardWork();
   const [adding, setAdding] = useState(false);
   const [notice, setNotice] = useState<string | null>(null);
   const [chatOpen, setChatOpen] = useState(storedChatOpen);
   const [artifact, setArtifact] = useState<Readonly<{ artifact: Artifact; nonce: number }> | null>(null);
   const side = useSideWidth();
-  const alive = useRef(true);
+  const latest = useRef(0); // 마지막으로 보낸 프로젝트 읽기. 늦게 온 앞 응답이 새 상태를 덮지 않는다
 
   useEffect(() => {
-    alive.current = true;
-    setState({ kind: "loading" });
-    getProject(projectId)
-      .then((project) => setState({ kind: "ready", project }))
-      .catch((error) => setState(error instanceof ApiError && error.status === 404 ? { kind: "missing" } : { kind: "failed" }));
-    return () => {
-      alive.current = false; // 차례로 만드는 카드는 이 화면을 떠나면 멈춘다(지금 만드는 한 편은 브리지가 끝까지 저장한다)
+    const load = (first: boolean) => {
+      const asked = ++latest.current;
+      getProject(projectId)
+        .then((project) => {
+          if (asked === latest.current) setState({ kind: "ready", project });
+        })
+        .catch((error) => {
+          if (asked !== latest.current) return;
+          const failed: State = error instanceof ApiError && error.status === 404 ? { kind: "missing" } : { kind: "failed" };
+          setState((current) => (first || current.kind !== "ready" ? failed : current)); // 다시 읽기가 실패하면 보이던 표를 둔다
+        });
     };
+    setState({ kind: "loading" });
+    // 카드를 저장하면(이 화면을 떠나 있는 동안 저장했으면 돌아와 읽는 중일 수 있다) 바로 그 줄에 넣고 프로젝트를 다시 읽는다
+    const stop = onCardMade((paperId, card) => {
+      setState((current) => withCard(current, paperId, card));
+      load(false);
+    });
+    load(true);
+    return stop;
   }, [projectId]);
 
   if (state.kind === "loading") return <p className="muted">프로젝트를 불러오는 중…</p>;
@@ -104,53 +127,24 @@ export function ProjectPage({ projectId, bridge, onBack, onOpenPaper, onOpenCita
   if (state.kind === "failed") return <p className="status error">프로젝트를 불러오지 못했습니다. 백엔드 연결을 확인하세요.</p>;
   const { project } = state;
   const missing = missingCards(project.papers);
+  const searching = query.trim() !== "";
+  const shownPapers = searching ? project.papers.filter((item) => matchesProjectPaper(item, query)) : project.papers;
   const running = work.making.size > 0 || work.queued.size > 0;
   const bridgeOff = bridgeState(bridge) === "offline" ? "Claude Code 브리지가 꺼져 있습니다. 설정에서 켜는 방법을 보세요." : null;
 
   const show = (next: Project) => setState({ kind: "ready", project: next });
-  const putCard = (paperId: string, card: PaperCard) =>
-    setState((current) =>
-      current.kind === "ready"
-        ? { kind: "ready", project: { ...current.project, papers: current.project.papers.map((item) => (item.paper.paper_id === paperId ? { ...item, card } : item)) } }
-        : current,
-    );
 
-  /** 카드를 차례로 만든다. 한 편이 실패하면 그 줄에 까닭을 두고 다음 편으로 간다(브리지가 꺼졌으면 멈춘다) */
-  async function make(items: readonly ProjectPaper[], force: boolean) {
-    const ids = items.map((item) => item.paper.paper_id);
-    setWork((current) => ({ ...current, queued: new Set([...current.queued, ...ids]), errors: new Map([...current.errors].filter(([id]) => !ids.includes(id))) }));
-    let url: string;
-    try {
-      url = await bridge.resolveUrl();
-    } catch {
-      const message = "Claude Code 브리지 주소를 알 수 없습니다. 백엔드 연결을 확인하세요.";
-      setWork((current) => ({ ...current, queued: new Set(), errors: new Map([...current.errors, ...ids.map((id): [string, string] => [id, message])]) }));
-      return;
-    }
-    for (const item of items) {
-      const id = item.paper.paper_id;
-      if (!alive.current) return;
-      setWork((current) => ({ ...current, making: new Set([...current.making, id]), queued: new Set([...current.queued].filter((other) => other !== id)) }));
-      let stop = false;
-      try {
-        putCard(id, await makeCard(url, item.paper.current_version.version_id, force));
-      } catch (error) {
-        const message = error instanceof ApiError ? error.message : "카드를 만들지 못했습니다.";
-        stop = error instanceof ApiError && error.body.code === "BRIDGE_OFFLINE";
-        if (stop) bridge.markOffline();
-        setWork((current) => ({ ...current, errors: new Map(current.errors).set(id, message) }));
-      }
-      setWork((current) => ({ ...current, making: new Set([...current.making].filter((other) => other !== id)) }));
-      if (stop) {
-        setWork((current) => ({ ...current, queued: new Set() }));
-        return;
-      }
-    }
+  /** 카드를 만드는 줄에 넣는다(cardQueue.ts). 한 편이 실패하면 그 줄에 까닭을 두고 다음 편으로 간다(브리지가 꺼졌으면 멈춘다) */
+  function make(items: readonly ProjectPaper[], force: boolean) {
+    enqueueCards(
+      items.map((item) => ({ paperId: item.paper.paper_id, versionId: item.paper.current_version.version_id, force })),
+      bridge,
+    );
   }
 
   function makeMissing() {
     const question = `${missing.length}편의 카드를 차례로 만듭니다. 논문마다 본문 전체를 이 PC의 Claude Code에 보냅니다(구독 사용량). 계속할까요?`;
-    if (missing.length === 1 || window.confirm(question)) void make(missing, false);
+    if (missing.length === 1 || window.confirm(question)) make(missing, false);
   }
 
   /** 넣었으면 창을 닫고 null, 못 넣었으면 창에 보일 까닭 */
@@ -249,20 +243,35 @@ export function ProjectPage({ projectId, bridge, onBack, onOpenPaper, onOpenCita
               </p>
             )}
             <Instructions project={project} onSaved={show} />
+            {searching && project.papers.length > 0 && (
+              <p className="search-status project-search-status" role="status">
+                {shownPapers.length === 0
+                  ? "이 프로젝트에서 찾은 논문이 없습니다. 모든 낱말이 제목·저자·카드 글에 있어야 합니다."
+                  : `이 프로젝트에서 ${shownPapers.length}편을 찾았습니다 (모두 ${project.papers.length}편).`}
+                <button type="button" className="btn btn-ghost" onClick={onClearQuery}>
+                  검색 지우기
+                </button>
+                <button type="button" className="btn btn-ghost" onClick={() => onSearchLibrary(query)}>
+                  서재 전체에서 찾기
+                </button>
+              </p>
+            )}
             {project.papers.length === 0 ? (
               <div className="project-empty">
                 <p className="muted">아직 넣은 논문이 없습니다. "논문 넣기"로 서재의 논문을 넣으면 논문마다 카드를 만들어 목표·기법·데이터·결과·한계를 나란히 볼 수 있습니다.</p>
               </div>
             ) : (
-              <CardTable
-                papers={project.papers}
-                work={work}
-                blocked={bridgeOff ?? (running ? "다른 논문의 카드를 만드는 중입니다." : null)}
-                onOpenPaper={onOpenPaper}
-                onOpenCitation={onOpenCitation}
-                onMakeCard={(item, force) => void make([item], force)}
-                onRemove={(item) => void remove(item)}
-              />
+              shownPapers.length > 0 && (
+                <CardTable
+                  papers={shownPapers}
+                  work={work}
+                  blocked={bridgeOff ?? (running ? "다른 논문의 카드를 만드는 중입니다." : null)}
+                  onOpenPaper={onOpenPaper}
+                  onOpenCitation={onOpenCitation}
+                  onMakeCard={(item, force) => make([item], force)}
+                  onRemove={(item) => void remove(item)}
+                />
+              )
             )}
             {adding && <AddPapersDialog members={new Set(project.papers.map((item) => item.paper.paper_id))} onAdd={add} onClose={() => setAdding(false)} />}
           </section>

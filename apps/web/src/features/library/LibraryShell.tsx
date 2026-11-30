@@ -72,18 +72,23 @@ export function LibraryShell({ view, projectId, onView, onOpenProject, onOpenPap
   const [query, setQuery] = useState("");
   const [field, setField] = useState<SearchField>("title");
   const [found, setFound] = useState<Search>({ kind: "idle" });
+  // 프로젝트 화면에서는 머리 검색 칸이 그 프로젝트의 비교표를 적는 대로 거른다(2026-11-30 사용자 요청 "프로젝트 안을 찾게").
+  // 서재 검색어와 따로 두고, 다른 프로젝트를 열면 비운다
+  const inProject = view === "projects" && projectId !== null;
+  const [projectQuery, setProjectQuery] = useState("");
+  useEffect(() => setProjectQuery(""), [projectId]);
   const authorHits = useMemo(() => (found.kind === "authors" ? searchAuthors(library.papers, found.query) : null), [found, library.papers]);
   const dragging = useFileDrop((files) => startUpload(files));
   const fileInput = useRef<HTMLInputElement>(null);
   const searchInput = useRef<HTMLInputElement>(null);
   const state = bridgeState(bridge);
   // 리더의 본문 찾기와 같은 키다. 답변·bundle 화면과 설정·내보내기 창이 열려 있는 동안에는 브라우저 찾기를 그대로 둔다
-  // (제목 검색은 서재 표만 거르고, 창 뒤의 칸으로 포커스가 가면 안 된다).
-  const findsTitles = shown === "library" && !settingsOpen && exporting === null;
+  // (제목 검색은 서재 표·프로젝트 비교표만 거르고, 창 뒤의 칸으로 포커스가 가면 안 된다: 프로젝트 화면의 논문 넣기 창 등).
+  const findsTitles = (shown === "library" || inProject) && !settingsOpen && exporting === null;
   useEffect(() => {
     if (!findsTitles) return;
     const onKeyDown = (event: KeyboardEvent) => {
-      if (navigationKeyAction(event) !== "find") return;
+      if (navigationKeyAction(event) !== "find" || document.querySelector('[role="dialog"][aria-modal="true"]')) return;
       event.preventDefault();
       searchInput.current?.focus();
       searchInput.current?.select(); // 다시 누르면 적어 둔 검색어를 골라 바로 바꿔 쓸 수 있다
@@ -182,21 +187,31 @@ export function LibraryShell({ view, projectId, onView, onOpenProject, onOpenPap
             <span className="bridge-dot" aria-hidden="true" />
             Claude Code{state === "offline" ? " 꺼짐" : state === "checking" ? " 확인 중" : " (이 PC)"}
           </button>
-          <form role="search" className="title-search" onSubmit={(event) => void onSearch(event)}>
+          <form role="search" className="title-search" onSubmit={(event) => (inProject ? event.preventDefault() : void onSearch(event))}>
             <Icon name="search" size={15} />
-            <select className="input search-field" aria-label="검색 대상" value={field} onChange={(event) => changeField(event.target.value as SearchField)}>
-              <option value="title">{FIELD_COPY.title.option}</option>
-              <option value="author">{FIELD_COPY.author.option}</option>
-            </select>
+            {inProject ? (
+              <span className="search-scope" title="이 프로젝트의 논문만 찾습니다. 서재 전체는 찾은 결과 줄의 단추로 찾습니다">
+                프로젝트
+              </span>
+            ) : (
+              <select className="input search-field" aria-label="검색 대상" value={field} onChange={(event) => changeField(event.target.value as SearchField)}>
+                <option value="title">{FIELD_COPY.title.option}</option>
+                <option value="author">{FIELD_COPY.author.option}</option>
+              </select>
+            )}
             <input
               ref={searchInput}
               type="search"
-              aria-label={FIELD_COPY[field].label}
+              aria-label={inProject ? "이 프로젝트에서 찾기" : FIELD_COPY[field].label}
               aria-keyshortcuts="Control+F"
-              placeholder={FIELD_COPY[field].placeholder}
-              title={FIELD_COPY[field].hint}
-              value={query}
+              placeholder={inProject ? "제목·저자·카드에서 찾기" : FIELD_COPY[field].placeholder}
+              title={inProject ? "제목·저자·카드 글의 낱말. 적는 대로 비교표를 거릅니다 (Ctrl+F)" : FIELD_COPY[field].hint}
+              value={inProject ? projectQuery : query}
               onChange={(event) => {
+                if (inProject) {
+                  setProjectQuery(event.target.value);
+                  return;
+                }
                 setQuery(event.target.value);
                 if (!event.target.value) setFound({ kind: "idle" });
               }}
@@ -247,6 +262,13 @@ export function LibraryShell({ view, projectId, onView, onOpenProject, onOpenPap
               key={projectId}
               projectId={projectId}
               bridge={bridge}
+              query={projectQuery}
+              onClearQuery={() => setProjectQuery("")}
+              onSearchLibrary={(text) => {
+                setField("title");
+                setQuery(text);
+                void runSearch("title", text);
+              }}
               onBack={() => onOpenProject(null)}
               onOpenPaper={onOpenPaper}
               onOpenCitation={onOpenCitation}

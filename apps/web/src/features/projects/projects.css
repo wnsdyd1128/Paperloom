@@ -1,16 +1,6 @@
 /* 프로젝트 목록·프로젝트 화면·논문 넣기 창. 값은 디자인 토큰에서 온다. 머리와 목록은 서재(library.css)의 틀을 쓴다. */
 
 /* — 목록 — */
-.project-create {
-  display: flex;
-  align-items: center;
-  gap: var(--space-2);
-}
-
-.project-create .input {
-  width: 240px;
-}
-
 .project-empty {
   padding: 0 10px;
   max-width: 640px;
@@ -531,6 +521,75 @@
   gap: var(--space-2);
   padding: var(--space-3) var(--space-6);
   border-top: 1px solid var(--color-divider);
+}
+
+/* 프로젝트 안 검색의 결과 줄(서재의 검색 결과 줄과 같은 모양). 지침과 비교표 사이 */
+.project-search-status {
+  margin: 0 0 var(--space-3);
+  padding-inline: 10px;
+}
+
+/* 새 프로젝트 창 (NewProjectDialog.tsx): 머리·아래 단추 줄은 논문 넣기 창과 같다 */
+.new-project-dialog {
+  display: flex;
+  flex-direction: column;
+  width: min(560px, 100%);
+  max-height: 100%;
+  margin: 0;
+  overflow: hidden;
+  background: var(--color-bg);
+  color: var(--color-text);
+  border-radius: var(--radius-lg);
+  box-shadow: var(--shadow-lg);
+}
+
+.new-project-dialog .add-papers-head {
+  min-height: 56px;
+}
+
+.new-project-body {
+  display: flex;
+  flex-direction: column;
+  gap: 20px;
+  overflow: auto;
+  padding: 20px var(--space-6) var(--space-6);
+}
+
+.new-project-field {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.new-project-field label {
+  font-size: var(--text-sm);
+  font-weight: 600;
+}
+
+.new-project-optional {
+  margin-left: 4px;
+  color: var(--color-neutral-700);
+  font-weight: 400;
+}
+
+.new-project-field .input {
+  width: 100%;
+}
+
+.new-project-field textarea.input {
+  min-height: 132px;
+  resize: vertical;
+  line-height: 1.55;
+}
+
+.new-project-hint {
+  margin: 0;
+  color: var(--color-neutral-700);
+  font-size: var(--text-xs);
+}
+
+.new-project-body > .status {
+  margin: 0;
 }
 
 .add-papers-foot .muted {

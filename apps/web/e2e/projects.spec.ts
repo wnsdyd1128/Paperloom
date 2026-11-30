@@ -26,16 +26,35 @@ test("프로젝트: 만들고, 서재의 논문을 넣고, 카드를 만들어 �
   await extracted(page, mixed.paperId);
   const name = `E2E 프로젝트 ${Date.now()}`;
 
-  // 1) 머리의 "프로젝트"에서 이름을 적어 만들면 그 프로젝트가 열린다
+  // 1) 머리의 "프로젝트" → "새 프로젝트" 창에서 이름과 지침을 적어 만들면 그 프로젝트가 열린다(2026-11-30: 머리의 이름 칸 대신 창)
   await page.goto("/");
   await page.getByRole("navigation", { name: "화면" }).getByRole("button", { name: "프로젝트" }).click();
   await expect(page).toHaveURL(/\/projects$/);
-  await page.getByLabel("새 프로젝트 이름").fill(name);
-  await page.getByRole("button", { name: "만들기" }).click();
+  await page.getByRole("button", { name: "새 프로젝트", exact: true }).click();
+  const creating = page.getByRole("dialog", { name: "새 프로젝트" });
+  await expect(creating.getByLabel("이름")).toBeFocused();
+  await expect(creating.getByRole("button", { name: "만들기" })).toBeDisabled(); // 이름이 있어야 만든다
+  await page.keyboard.press("Escape"); // 적은 글이 없으면 Esc로 닫는다
+  await expect(creating).toHaveCount(0);
+  await page.getByRole("button", { name: "새 프로젝트", exact: true }).click();
+  await creating.getByLabel("이름").fill(name);
+  await creating.getByLabel("지침").fill("목표와 기법을 견준다");
+  await creating.getByRole("button", { name: "만들기" }).click();
   await expect(page).toHaveURL(/\/projects\/[0-9a-f-]+$/);
   const projectId = page.url().split("/projects/")[1];
   await expect(page.getByRole("heading", { name })).toBeVisible();
+  await expect(page.getByLabel("지침")).toHaveValue("목표와 기법을 견준다");
   await expect(page.getByText("아직 넣은 논문이 없습니다.")).toBeVisible();
+  // 같은 이름(대소문자 무시)으로 또 만들면 창 안에 까닭을 보이고 창은 남는다
+  await page.goBack();
+  await page.getByRole("button", { name: "새 프로젝트", exact: true }).click();
+  await creating.getByLabel("이름").fill(name.toUpperCase());
+  await creating.getByRole("button", { name: "만들기" }).click();
+  await expect(creating.getByRole("alert")).toHaveText("같은 이름의 프로젝트가 있습니다.");
+  await creating.getByRole("button", { name: "취소" }).click();
+  await expect(creating).toHaveCount(0);
+  await page.locator(`li[data-project-id="${projectId}"] .project-row`).click();
+  await expect(page).toHaveURL(new RegExp(`/projects/${projectId}$`));
 
   // 2) 논문 넣기 창: 거르고 두 편을 골라 넣으면 넣은 차례로 비교표에 줄이 생긴다
   await page.getByRole("button", { name: "논문 넣기" }).click();
@@ -193,4 +212,93 @@ test("프로젝트 대화: 지침과 카드로 묻고, 원문을 붙이면 그 �
   expect((await page.request.delete(`/api/v1/projects/${project.project_id}`)).status()).toBe(204);
   const left = (await (await page.request.get(`/api/v1/answers?project_id=${project.project_id}`)).json()).answers;
   expect(left).toHaveLength(0);
+});
+
+test("카드 만들기를 누르고 다른 화면으로 나갔다 돌아와도 만드는 중인 카드가 보이고 남은 카드도 차례로 만든다", async ({ page }, testInfo) => {
+  test.skip(testInfo.project.name !== "dpr-1", "프로젝트 화면은 DPR과 무관하다");
+  // 이 실행에만 쓰는 사본 두 편(같은 글에 끝 꼬리만 달라 다른 파일이다): 카드가 없는 논문이어야 "빠진 카드 만들기"가 뜬다
+  const base = pdf("text-digital.pdf");
+  const run = Date.now();
+  const copies = [];
+  for (const tag of ["a", "b"]) copies.push(await uploadPdf(page, Buffer.concat([base, Buffer.from(`\n% e2e card queue ${run} ${tag}\n`)]), `queue-${tag}.pdf`));
+  for (const copy of copies) await extracted(page, copy.paperId);
+  const project = await (await page.request.post("/api/v1/projects", { data: { name: `E2E 카드 줄 ${run}` } })).json();
+  await page.request.post(`/api/v1/projects/${project.project_id}/papers`, { data: { paper_ids: copies.map((copy) => copy.paperId) } });
+  // 브리지가 카드를 천천히 만들게 요청을 늦춘다: 그사이 다른 화면으로 나간다
+  await page.route("**/paper-card", async (route) => {
+    if (route.request().method() === "POST") await new Promise((resolve) => setTimeout(resolve, 1500));
+    await route.continue();
+  });
+
+  await page.goto(`/projects/${project.project_id}`);
+  const [first, second] = copies.map((copy) => page.locator(`tr[data-paper-id="${copy.paperId}"]`));
+  page.once("dialog", (question) => void question.accept());
+  await page.getByRole("button", { name: "빠진 카드 만들기 (2편)" }).click();
+  await expect(first.getByRole("status")).toHaveText("카드 만드는 중…");
+  await expect(second).toContainText("차례를 기다리는 중");
+
+  // 서재로 나갔다 돌아와도 만드는 중·기다리는 줄이 보인다(예전에는 화면을 떠나면 줄이 멈추고 표시가 사라졌다)
+  await page.getByRole("navigation", { name: "화면" }).getByRole("button", { name: "서재" }).click();
+  await expect(page).toHaveURL(/\/$/);
+  await page.goBack();
+  await expect(page).toHaveURL(new RegExp(`/projects/${project.project_id}$`));
+  await expect(page.locator(".card-table .card-state").first()).toBeVisible();
+  // 남은 카드까지 차례로 만들어 표에 넣는다
+  await expect(first.locator('td[data-field="goal"]')).toContainText("의 목표", { timeout: 30_000 });
+  await expect(second.locator('td[data-field="goal"]')).toContainText("의 목표", { timeout: 30_000 });
+  await expect(page.locator(".card-table .card-state")).toHaveCount(0);
+
+  await page.unroute("**/paper-card");
+  expect((await page.request.delete(`/api/v1/projects/${project.project_id}`)).status()).toBe(204);
+  for (const copy of copies) expect((await page.request.delete(`/api/v1/papers/${copy.paperId}`)).status()).toBe(204);
+});
+
+test("프로젝트 안 검색: 머리 검색 칸이 비교표를 제목·저자·카드 글로 적는 대로 거르고, 서재 전체 검색으로도 갈 수 있다", async ({ page }, testInfo) => {
+  test.skip(testInfo.project.name !== "dpr-1", "프로젝트 화면은 DPR과 무관하다");
+  const digital = await uploadPdf(page, pdf("text-digital.pdf"), "text-digital.pdf");
+  const mixed = await uploadPdf(page, pdf("text-mixed.pdf"), "text-mixed.pdf");
+  await extracted(page, digital.paperId);
+  await extracted(page, mixed.paperId);
+  const run = Date.now();
+  const project = await (await page.request.post("/api/v1/projects", { data: { name: `E2E 검색 ${run}` } })).json();
+  await page.request.post(`/api/v1/projects/${project.project_id}/papers`, { data: { paper_ids: [digital.paperId, mixed.paperId] } });
+  const cardPacket = await (await page.request.post("/api/v1/context-packets", { data: { intent: "summarize", question: "카드", scope: "paper", version_id: digital.versionId } })).json();
+  const word = `카드낱말${run}`;
+  const fields = { goal: [], method: [`${word} 기법을 쓴다 [근거 1¶1]`], data: [], results: [], limitations: [] };
+  expect((await page.request.put(`/api/v1/versions/${digital.versionId}/card`, { data: { packet_id: cardPacket.packet_id, model: "sonnet", language: "ko", fields } })).status()).toBe(200);
+
+  await page.goto(`/projects/${project.project_id}`);
+  const rows = page.locator(".card-table tbody tr");
+  await expect(rows).toHaveCount(2);
+  const search = page.getByRole("searchbox", { name: "이 프로젝트에서 찾기" });
+  await page.keyboard.press("Control+f"); // 프로젝트 화면에서도 Ctrl+F가 이 칸으로 간다
+  await expect(search).toBeFocused();
+
+  // 적는 대로 거른다(Enter 없이). 서재로 가지 않는다
+  await search.fill("fixture mixed");
+  await expect(rows).toHaveCount(1);
+  await expect(page.locator(`tr[data-paper-id="${mixed.paperId}"]`)).toBeVisible();
+  await expect(page.locator(".project-search-status")).toContainText("1편을 찾았습니다 (모두 2편)");
+  await search.press("Enter");
+  await expect(page).toHaveURL(new RegExp(`/projects/${project.project_id}$`));
+  // 카드 글에서도 찾는다
+  await search.fill(word);
+  await expect(rows).toHaveCount(1);
+  await expect(page.locator(`tr[data-paper-id="${digital.paperId}"]`)).toBeVisible();
+  // 없으면 그렇다고 알리고, 검색 지우기로 모두 보인다
+  await search.fill(`${word} 없는낱말`);
+  await expect(page.locator(".project-search-status")).toContainText("찾은 논문이 없습니다");
+  await expect(rows).toHaveCount(0);
+  await page.getByRole("button", { name: "검색 지우기" }).click();
+  await expect(search).toHaveValue("");
+  await expect(rows).toHaveCount(2);
+
+  // 서재 전체에서 찾기: 그 검색어로 서재 제목 검색을 하고 서재로 간다
+  await search.fill("fixture digital");
+  await page.getByRole("button", { name: "서재 전체에서 찾기" }).click();
+  await expect(page).toHaveURL(/\/$/);
+  await expect(page.getByRole("searchbox", { name: "제목 검색어" })).toHaveValue("fixture digital");
+  await expect(page.locator(".search-status")).toContainText("제목에서");
+
+  expect((await page.request.delete(`/api/v1/projects/${project.project_id}`)).status()).toBe(204);
 });

@@ -3,7 +3,7 @@ import { describe, expect, it } from "vitest";
 import type { Citation } from "../answers/api";
 import type { Paper, VersionStatus } from "../library/api";
 import type { PaperCard, ProjectPaper } from "./api";
-import { canMakeCard, citedPages, lineText, matchesQuery, missingCards } from "./card";
+import { canMakeCard, citedPages, lineText, matchesProjectPaper, matchesQuery, missingCards } from "./card";
 
 function paper(id: string, status: VersionStatus = "INDEXED", title = `Paper ${id}`, authors: string[] = []): Paper {
   return {
@@ -72,5 +72,16 @@ describe("논문 카드", () => {
     expect(matchesQuery(attention, "  attention  vaswani ")).toBe(true);
     expect(matchesQuery(attention, "attention bert")).toBe(false);
     expect(matchesQuery(attention, "SHAZ")).toBe(true);
+  });
+
+  it("프로젝트 검색은 모든 낱말이 제목·저자·카드 글 어딘가에 있는 논문을 보인다(근거 표시는 찾지 않는다)", () => {
+    const fields = { ...card.fields, method: [{ text: "LLC way partitioning과 MBA를 함께 쓴다 [근거 3¶2]", citations: [] }] };
+    const item = { paper: paper("c", "INDEXED", "CoPart", ["Jinsu Park"]), card: { ...card, fields }, added_at: "" } as ProjectPaper;
+    expect(matchesProjectPaper(item, "")).toBe(true);
+    expect(matchesProjectPaper(item, "copart mba")).toBe(true); // 제목과 카드에 나뉘어 있어도 된다
+    expect(matchesProjectPaper(item, "park partitioning")).toBe(true);
+    expect(matchesProjectPaper(item, "근거")).toBe(false);
+    expect(matchesProjectPaper(item, "copart dram")).toBe(false);
+    expect(matchesProjectPaper({ ...item, card: null }, "mba")).toBe(false); // 카드가 없으면 제목·저자만
   });
 });
