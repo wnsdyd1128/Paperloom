@@ -1,0 +1,98 @@
+/* 프로젝트 대화의 "원문 붙이기" (FullTextPicker.tsx). 범위 칸(.chip-select)과 같은 알약 모양이고, 목록은 입력 상자 폭으로 그 위에
+   열린다(대화 칸을 좁혀도 창 밖으로 나가지 않는다) */
+.chat-composer-box:has(.full-text-picker) {
+  position: relative;
+}
+
+.full-text-picker {
+  flex: none;
+}
+
+.chip-select.full-text-button {
+  gap: 6px;
+  padding: 0 10px;
+  border: 0;
+  color: var(--color-text);
+  font: inherit;
+  font-size: var(--text-xs);
+  cursor: pointer;
+}
+
+.chip-select.full-text-button svg {
+  position: static;
+  color: var(--color-neutral-700);
+}
+
+.chip-select.full-text-button:focus-visible {
+  outline: none;
+  box-shadow: 0 0 0 2px color-mix(in srgb, var(--color-accent) 45%, transparent);
+}
+
+.chip-select.full-text-button:disabled {
+  opacity: 0.45;
+  cursor: not-allowed;
+}
+
+.menu-popover.full-text-menu {
+  top: auto;
+  right: 0;
+  bottom: calc(100% + 6px);
+  left: 0;
+}
+
+.full-text-menu-head {
+  margin: 0;
+  padding: 6px 10px 4px;
+  color: var(--color-neutral-700);
+  font-size: var(--text-xs);
+}
+
+.full-text-menu button:not(.btn) {
+  align-items: flex-start;
+  text-align: left;
+}
+
+.full-text-menu button:disabled {
+  color: var(--color-neutral-700);
+  cursor: default;
+}
+
+.full-text-menu button:disabled:hover {
+  background: none;
+}
+
+.full-text-menu button[aria-checked="true"] {
+  font-weight: 400; /* 고른 줄은 확인 표시로 보인다(목록이 굵은 글로 들쭉날쭉하지 않게) */
+}
+
+.full-text-check {
+  display: flex;
+  flex: none;
+  align-items: center;
+  justify-content: center;
+  width: 16px;
+  height: 16px;
+  margin-top: 1px;
+  border: 1px solid var(--color-border-strong);
+  border-radius: var(--radius-sm);
+}
+
+.full-text-menu button[aria-checked="true"] .full-text-check {
+  border-color: var(--color-text);
+  background: var(--color-text);
+  color: var(--color-bg);
+}
+
+.full-text-title {
+  display: -webkit-box;
+  overflow: hidden;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 2;
+  line-height: 1.4;
+}
+
+/* 질문 위: 이 질문과 함께 본문을 보낸 논문 (누르는 곳이 아니다) */
+.chat-quote.chat-full-text {
+  margin: 0;
+  cursor: default;
+}

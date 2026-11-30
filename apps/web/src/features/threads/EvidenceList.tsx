@@ -15,6 +15,7 @@ const SHORT_LABELS: Readonly<Record<EvidenceRole, string>> = {
   caption: "캡션",
   region_text: "영역 안 글자",
   paper_text: "논문 본문",
+  paper_page: "논문 쪽",
 };
 const REASON_LABELS: Readonly<Record<string, string>> = {
   text_budget: "글자 한도",

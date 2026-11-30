@@ -4,7 +4,7 @@ packet은 사용자가 고른 원문 위치(Anchor)와 그 주변 문단으로 �
 새 packet을 만든다. 전달 상태(status)만 바뀐다. 모델을 호출하지 않는다.
 """
 
-from typing import Literal
+from typing import Annotated, Literal
 
 from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
 
@@ -21,19 +21,23 @@ Role = Literal[
     "caption",  # 영역의 캡션 문단
     "region_text",  # 영역 안에서 추출한 글자
     "paper_text",  # 고른 위치 없이 논문에 물을 때의 본문(쪽마다, 앞쪽부터)
+    "paper_page",  # 프로젝트 packet에서 본문을 보내지 않은 쪽: 카드가 짚은 쪽이라 [근거 n¶m]으로 그 문단을 찾는다(글은 비어 있다)
 ]
 # IMPL §7.3. USER_CONFIRMED는 AI 호스트 공유를 허락함(W07, 2026-10-05에 MCP 공유를 빼 예전 packet에만 있다), IMPORTED는 답변을 받음.
 Status = Literal["PREPARED", "USER_CONFIRMED", "HANDED_OFF", "IMPORTED", "CANCELLED"]
 # 대화 범위 (docs/UI_PLAN.md U3): 고른 위치만(selection), 고른 위치 + 그 쪽 본문(page), 고른 위치 + 논문 본문(paper).
 # until_page: 고른 위치 + 논문 앞쪽부터 page_index쪽까지와 참고문헌 쪽 (원문 위 설명·질문이 고른 쪽 다음 쪽으로 쓴다, 2026-10-04 사용자 요청).
 # around_page: 고른 위치 + page_index쪽과 그 앞뒤 한 쪽, 참고문헌 쪽 (2026-10-02–04 원문 위 설명·질문. 저장된 packet용).
-Scope = Literal["selection", "page", "paper", "until_page", "around_page"]
+# project: 프로젝트 대화(2026-11-30 사용자 결정): 지침과 넣은 논문들의 카드, 그리고 사용자가 원문을 붙인 논문의 본문(context.project).
+Scope = Literal["selection", "page", "paper", "until_page", "around_page", "project"]
 # 논문 본문 범위의 글자 한도. 설정에서 고른다(D2). 120,000자면 보통 20–30쪽 논문이 거의 다 들어간다.
 PaperTextChars = Literal[12_000, 40_000, 120_000, 300_000]
 DEFAULT_PAPER_TEXT_CHARS = 120_000
 # 질문 글자 한도. 브리지가 받는 질문과 답변에 남기는 질문(answers MAX_PROMPT_CHARS)도 같은 값이다. 처음의 4000자는 근거 없이
 # 정한 값이라 긴 글을 붙여 넣은 질문이 막혔다(2026-11-11 사용자 결정: 답변 본문 한도와 같은 50,000자).
 MAX_QUESTION_CHARS = 50_000
+# 한 차례에 원문을 붙이는 논문 수. 논문마다 본문 한도(기본 120,000자)까지 들어가 셋이면 모델 창의 큰 몫이다
+MAX_FULL_TEXT_PAPERS = 3
 
 
 class _Strict(BaseModel):
@@ -56,7 +60,14 @@ class ContextPacketIn(_Strict):
     version_id: str | None = Field(default=None, min_length=1, max_length=100)
     # page·around_page 범위의 쪽, until_page 범위의 마지막 쪽(넘으면 문서 끝까지)
     page_index: int | None = Field(default=None, ge=0)
-    paper_text_chars: PaperTextChars | None = None  # paper·until_page·around_page 범위의 본문 한도. 없으면 DEFAULT_PAPER_TEXT_CHARS
+    # paper·until_page·around_page 범위의 본문 한도, project 범위는 원문을 붙인 논문마다의 한도. 없으면 설정의 한도
+    paper_text_chars: PaperTextChars | None = None
+    # project 범위의 프로젝트와, 본문을 함께 보낼 논문(사용자가 원문을 붙인 논문, 그 프로젝트에 든 것만. 나머지는 카드만 보낸다).
+    # 비었으면 요청 글에 넣지 않는다: 다른 범위 요청의 재전송 방지 키(요청 해시)가 이 칸 전과 같다
+    project_id: str | None = Field(default=None, min_length=1, max_length=100, exclude_if=lambda value: value is None)
+    full_text_papers: list[Annotated[str, Field(min_length=1, max_length=100)]] = Field(
+        default_factory=list, max_length=MAX_FULL_TEXT_PAPERS, exclude_if=lambda value: not value
+    )
 
     @field_validator("question")
     @classmethod
@@ -72,6 +83,14 @@ class ContextPacketIn(_Strict):
 
     @model_validator(mode="after")
     def _scope_fits(self) -> "ContextPacketIn":
+        if self.scope == "project":
+            if self.project_id is None or self.anchors or self.version_id is not None or self.page_index is not None:
+                raise ValueError("프로젝트 범위에는 프로젝트(project_id)만 주고 원문 위치·논문 버전·쪽 번호는 주지 않습니다.")
+            if len(set(self.full_text_papers)) != len(self.full_text_papers):
+                raise ValueError("같은 논문의 원문을 두 번 붙였습니다.")
+            return self
+        if self.project_id is not None or self.full_text_papers:
+            raise ValueError("프로젝트(project_id)와 원문을 붙인 논문(full_text_papers)은 프로젝트 범위에만 줍니다.")
         if self.scope is None and bool(self.anchors) == (self.version_id is not None):
             raise ValueError("원문 위치(anchors)나 논문 버전(version_id) 가운데 하나만 주거나 범위(scope)를 정하세요.")
         scope = self.resolved_scope
@@ -134,6 +153,26 @@ class Excluded(BaseModel):
     # text_budget(글자 한도), image_limit(이미지 한도), text_not_extracted(본문 추출 전·실패),
     # no_extracted_text(그 자리에 추출된 글이 없음, 이미지뿐인 쪽 등)
     reason: str
+    # 프로젝트 packet: 그 쪽의 논문 판본(여러 논문이라 쪽 번호만으로는 모른다). 없으면 글에 넣지 않아 다른 packet의 내용 해시는 그대로다
+    version_id: str | None = Field(default=None, exclude_if=lambda value: value is None)
+
+
+class PacketProjectPaper(BaseModel):
+    """프로젝트 packet에 넣은 논문 하나(넣은 차례). 카드 줄의 [근거 n¶m]은 이 packet의 근거 번호로 바꿔 두었다."""
+
+    source_ref: str
+    card: dict[str, list[str]] | None  # 항목(goal·method·data·results·limitations)마다 줄. 카드가 없으면 None
+    card_created_at: str | None
+    full_text: bool  # 사용자가 원문을 붙였다(본문이 이 packet의 paper_text 근거로 있다)
+
+
+class PacketProject(BaseModel):
+    """프로젝트 대화의 문맥 (2026-11-30 사용자 결정 "카드와 지침만 넣고 사용자가 따로 명시하면 그때 기존 서재에서 읽는 것처럼")."""
+
+    project_id: str
+    name: str
+    instructions: str  # 사용자가 쓴 연구 질문·정리 기준
+    papers: list[PacketProjectPaper]
 
 
 class Limits(BaseModel):
@@ -157,6 +196,8 @@ class PacketContent(BaseModel):
     # 범위와 그 쪽 (2026-10-02 U3부터). 그 전에 만든 packet은 None이다(내용 해시는 만들 때 한 번만 계산한다).
     scope: Scope | None = None
     scope_page: int | None = None
+    # 범위 project의 지침·카드. 그 밖에는 없다(글에 넣지 않아 다른 packet의 내용 해시는 이 칸 전과 같다)
+    project: PacketProject | None = Field(default=None, exclude_if=lambda value: value is None)
 
 
 class ContextPacketOut(PacketContent):

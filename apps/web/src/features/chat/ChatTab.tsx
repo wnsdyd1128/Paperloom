@@ -163,9 +163,7 @@ function ChatTabView({ paper, route }: Readonly<{ paper: Paper; route: ChatRoute
       </header>
       <div className={artifact ? "chat-tab-body has-artifact" : "chat-tab-body"}>
         <ChatPanel
-          paperId={paperId}
-          versionId={versionId}
-          pageIndex={pageIndex}
+          owner={{ kind: "paper", paperId, versionId, pageIndex }}
           bridge={bridge}
           request={request}
           visible

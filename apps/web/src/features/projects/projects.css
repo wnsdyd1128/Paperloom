@@ -160,9 +160,53 @@
   background: var(--color-surface);
 }
 
+/* 프로젝트 화면은 왼쪽이 비교표(따로 스크롤), 오른쪽이 대화 칸이다(2026-11-30). 서재 본문 칸(.library-main)의 스크롤·여백을 이
+   화면이 맡아, 대화 칸은 비교표를 내려도 그 자리에 있다 */
+.library-main:has(> .project-layout) {
+  overflow: hidden;
+  padding: 0;
+}
+
+.library-main > .project-layout {
+  display: flex;
+  max-width: none;
+  height: 100%;
+  margin: 0;
+}
+
+.project-main-wrap {
+  position: relative; /* 답의 아티팩트 창(.artifact-window)이 비교표 위에 겹친다 */
+  flex: 1 1 0;
+  min-width: 0;
+}
+
+.project-main {
+  height: 100%;
+  overflow: auto;
+  padding: 28px var(--space-8) 56px;
+  scrollbar-color: var(--color-neutral-400) transparent;
+  scrollbar-gutter: stable;
+}
+
 /* 비교표는 다섯 항목을 한눈에 보도록 서재보다 넓게 쓴다. 창이 좁으면 옆으로 밀리고, 논문 열은 왼쪽에 붙는다 */
-.library-main > .shelf.project {
+.project-main > .shelf.project {
   max-width: 1440px;
+  margin-inline: auto;
+}
+
+/* Reader 사이드바 대화 칸과 같은 모양. 너비는 끌어 바꾼다(SideResizer, Reader와 같은 너비를 기억한다) */
+.project-chat {
+  position: relative;
+  display: flex;
+  flex: none;
+  flex-direction: column;
+  min-height: 0;
+  border-left: 1px solid var(--color-divider);
+  background: var(--color-bg);
+}
+
+.project-chat[hidden] {
+  display: none;
 }
 
 .card-table-wrap {

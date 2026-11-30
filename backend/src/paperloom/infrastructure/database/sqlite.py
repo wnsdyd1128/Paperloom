@@ -386,9 +386,25 @@ CREATE TABLE paper_cards (
 );
 """
 
+# 프로젝트 대화의 이름 (2026-11-30 사용자 요청: 프로젝트에서도 대화). 논문 대화의 chat_titles는 논문을 꼭 가리켜(NOT NULL) 따로 둔다.
+# 이름을 바꾼 대화와 갈래만 남는다. 프로젝트를 지우면 그 대화의 답을 버리고 이름도 지운다.
+_SCHEMA_V22 = """
+CREATE TABLE project_chat_titles (
+    chat_session   TEXT PRIMARY KEY,
+    owner_id       TEXT NOT NULL,
+    project_id     TEXT NOT NULL REFERENCES projects (project_id),
+    title          TEXT NOT NULL,
+    updated_at     TEXT NOT NULL,
+    parent_session TEXT,
+    fork_answer_id TEXT
+);
+CREATE INDEX project_chat_titles_by_project ON project_chat_titles (project_id);
+"""
+
 MIGRATIONS = [
     _SCHEMA_V1, _SCHEMA_V2, _SCHEMA_V3, _SCHEMA_V4, _SCHEMA_V5, _SCHEMA_V6, _SCHEMA_V7, _SCHEMA_V8, _SCHEMA_V9, _SCHEMA_V10, _SCHEMA_V11,
     _SCHEMA_V12, _SCHEMA_V13, _SCHEMA_V14, _SCHEMA_V15, _SCHEMA_V16, _SCHEMA_V17, _SCHEMA_V18, _SCHEMA_V19, _SCHEMA_V20, _SCHEMA_V21,
+    _SCHEMA_V22,
 ]
 
 

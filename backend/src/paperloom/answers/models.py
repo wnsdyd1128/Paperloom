@@ -125,6 +125,9 @@ class AnswerOut(BaseModel):
     # packet의 대화 범위와 그 쪽 (U3 전 packet은 None). 대화 패널이 본문을 다시 보낼지 정한다
     scope: Scope | None = None
     scope_page: int | None = None
+    project_id: str | None = None  # 프로젝트 대화의 답이면 그 프로젝트 (2026-11-30)
+    # 프로젝트 대화: 그 차례 packet에 원문을 붙인 논문. 웹이 같은 대화에 보낸 원문을 다시 보내지 않고, 질문 위에 보인다
+    full_text_papers: list[str] = Field(default_factory=list)
     # claude_code: 이 차례가 끝난 때의 컨텍스트 길이와 창 크기 (2026-10-02, 그 전 답은 None)
     context_tokens: int | None = None
     context_window: int | None = None

@@ -334,6 +334,33 @@ def test_conversation_continues_with_follow_ups_and_new_passages(core, bridge, f
     assert len(runs(fake_log)) == count
 
 
+def test_a_project_conversation_sends_the_instructions_and_cards_without_file_tools(core, bridge, fake_log):
+    """프로젝트 대화 (2026-11-30 사용자 결정): 지침과 카드를 넣은 packet을 Reader 대화와 같은 길로 묻는다. 원문은 사용자가 붙인
+    논문만 packet에 들고, 파일을 읽는 도구는 켜지 않는다(ADR 0003 그대로)."""
+    client = core["client"]
+    paper_id = client.get(f"/api/v1/versions/{core['version']}").json()["paper_id"]
+    project = client.post("/api/v1/projects", json={"name": f"브리지 {uuid.uuid4()}", "instructions": "그림을 중심으로 견준다"}).json()
+    client.post(f"/api/v1/projects/{project['project_id']}/papers", json={"paper_ids": [paper_id]})
+    packet_id = client.post("/api/v1/context-packets", json={
+        "intent": "ask", "question": "이 프로젝트의 논문을 견줘 주세요.", "scope": "project", "project_id": project["project_id"],
+    }).json()["packet_id"]
+
+    status, events = chat(bridge, packet_id=packet_id, question="이 프로젝트의 논문을 견줘 주세요.")
+
+    assert status == 200 and events[-1]["type"] == "done"
+    answer = events[-1]["answer"]
+    assert answer["project_id"] == project["project_id"] and answer["scope"] == "project"
+    run = runs(fake_log)[-1]
+    assert run["args"][run["args"].index("--tools") + 1] == "Skill"  # Read·Grep 같은 파일 도구는 없다
+    [text] = run["message"]["message"]["content"]  # 카드만 보내 이미지가 없다
+    assert "# 프로젝트 문맥과 질문 (Paperloom)" in text["text"] and "그림을 중심으로 견준다" in text["text"]
+    assert "카드 없음: 이 논문은 아직 카드가 없어" in text["text"]
+    follow = chat(bridge, packet_id=packet_id, question="더 짧게요.", session_id=answer["session_id"])[1][-1]
+    assert follow["type"] == "done" and runs(fake_log)[-1]["message"]["message"]["content"] == [{"type": "text", "text": "더 짧게요."}]
+    listed = client.get("/api/v1/answers", params={"project_id": project["project_id"]}).json()["answers"]
+    assert [item["session_id"] for item in listed] == [answer["session_id"]] * 2
+
+
 SKILLS = ["distill-paper", "explore-literature", "review-paper"]
 
 

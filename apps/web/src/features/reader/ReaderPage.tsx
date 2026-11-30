@@ -1272,9 +1272,7 @@ export function ReaderPage({ paper, version, anchorId, openSession, textFocus, a
               <DetachedChat onShow={() => void chatTab.show()} onReturn={chatTab.close} />
             ) : (
               <ChatPanel
-                paperId={paper.paper_id}
-                versionId={versionId}
-                pageIndex={pageNumber - 1}
+                owner={{ kind: "paper", paperId: paper.paper_id, versionId, pageIndex: pageNumber - 1 }}
                 bridge={bridge}
                 request={chatRequest}
                 visible={panelOpen && panel === "chat"}

@@ -9,7 +9,7 @@ import hashlib
 import json
 import re
 import uuid
-from collections.abc import Sequence
+from collections.abc import Callable, Sequence
 from contextlib import closing
 from pathlib import Path
 
@@ -24,9 +24,12 @@ from paperloom.infrastructure.database.sqlite import connect
 # [근거 1], [근거 2, 3], [근거 22¶3]처럼 쓴 근거 번호(¶는 논문 본문 근거의 문단). 대괄호 번호만([12])은 논문의 참고문헌
 # 번호와 헷갈리므로 근거로 읽지 않는다(2026-10-02 사용자 요청). 이 표기 전에 저장한 답변은 저장할 때 읽은 번호를 그대로 둔다.
 # 문단은 하나(¶3) 또는 범위(¶4–5, 2026-10-02 사용자 확인: 모델이 범위를 쓴다). 범위는 첫 문단을 가리킨다.
-_ITEM = r"\d{1,3}(?:\s*¶\s*\d{1,3}(?:\s*[–—~-]\s*\d{1,3})?)?"
+# 번호는 네 자리까지(프로젝트 대화의 packet은 프로젝트 모든 논문의 쪽마다 근거라 999를 넘을 수 있다, context.project)
+_ITEM = r"\d{1,4}(?:\s*¶\s*\d{1,3}(?:\s*[–—~-]\s*\d{1,3})?)?"
 _CITATION = re.compile(rf"\[근거\s*({_ITEM}(?:\s*,\s*(?:근거\s*)?{_ITEM})*)\]")
-_PART = re.compile(r"(\d{1,3})(?:\s*¶\s*(\d{1,3})(?:\s*[–—~-]\s*\d{1,3})?)?")
+_PART = re.compile(r"(\d{1,4})(?:\s*¶\s*(\d{1,3})(?:\s*[–—~-]\s*\d{1,3})?)?")
+_MARK = re.compile(rf"(\s*){_CITATION.pattern}")  # 표시와 그 앞 빈칸(map_citations가 표시를 지우면 빈칸도 지운다)
+_ITEM_PARTS = re.compile(r"(\d{1,4})(?:\s*¶\s*(\d{1,3})(?:\s*[–—~-]\s*(\d{1,3}))?)?")  # 번호, 문단, 문단 범위의 끝
 MAX_LIST = 200  # 한 논문의 대화를 한 번에 받는다
 
 
@@ -43,6 +46,22 @@ def cited_items(markdown: str) -> list[tuple[int, int | None]]:
 def cited_numbers(markdown: str) -> list[int]:
     """답변에 나온 근거 번호, 처음 나온 차례로 한 번씩."""
     return list(dict.fromkeys(number for number, _ in cited_items(markdown)))
+
+
+def map_citations(markdown: str, replace: Callable[[int, int | None, int | None], str | None]) -> str:
+    """[근거 …] 표시의 항목마다 (번호, 문단, 문단 범위의 끝)을 replace가 준 항목 글("12", "12¶3", "12¶3–4")로 바꾼다.
+    replace가 None을 준 항목은 빼고, 남은 항목이 없으면 표시를 앞 빈칸과 함께 지운다(프로젝트 packet이 카드 줄의 근거 번호를
+    그 packet의 번호로 바꿀 때, context.project)."""
+
+    def mark(match: re.Match) -> str:
+        items = [
+            replace(int(number), int(paragraph) if paragraph else None, int(end) if end else None)
+            for number, paragraph, end in _ITEM_PARTS.findall(match.group(2))
+        ]
+        kept = [item for item in items if item]
+        return f"{match.group(1)}[근거 {', '.join(kept)}]" if kept else ""
+
+    return _MARK.sub(mark, markdown)
 
 
 class AnswerService:
@@ -106,9 +125,12 @@ class AnswerService:
         paper_id: str | None = None,
         session_id: str | None = None,
         origin: Origin | None = None,
+        project_id: str | None = None,
     ) -> list[AnswerOut]:
         with closing(connect(self._db_path)) as connection:
-            rows = repository.list_answers(connection, limit, packet_id=packet_id, paper_id=paper_id, chat_session=session_id, origin=origin)
+            rows = repository.list_answers(
+                connection, limit, packet_id=packet_id, paper_id=paper_id, chat_session=session_id, origin=origin, project_id=project_id
+            )
             return [_answer_out(row) for row in rows]
 
     def discard(self, answer_id: str) -> AnswerOut | None:
@@ -188,6 +210,8 @@ def _answer_out(row) -> AnswerOut:
         ],
         scope=content.get("scope"),
         scope_page=content.get("scope_page"),
+        project_id=(content.get("project") or {}).get("project_id"),
+        full_text_papers=[papers[paper["source_ref"]] for paper in (content.get("project") or {}).get("papers", []) if paper["full_text"]],
         context_tokens=row["context_tokens"],
         context_window=row["context_window"],
         message_id=row["cc_message_id"],

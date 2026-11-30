@@ -20,6 +20,7 @@ SELECT p.paper_id, p.title, p.authors_json, p.year, p.doi, p.created_at, p.last_
            WHERE sv.paper_id = p.paper_id AND n.owner_id = p.owner_id) AS annotation_count,
        (SELECT COUNT(DISTINCT r.chat_session) FROM answers AS r JOIN context_packets AS k ON k.packet_id = r.packet_id
            WHERE r.owner_id = p.owner_id AND r.discarded_at IS NULL AND r.chat_session IS NOT NULL
+             AND json_extract(k.content_json, '$.project') IS NULL
              AND EXISTS (SELECT 1 FROM json_each(k.content_json, '$.sources') AS s
                          WHERE json_extract(s.value, '$.paper_id') = p.paper_id)) AS conversation_count,
        v.version_id, v.sha256, v.size_bytes, v.page_count, v.status, v.status_reason,
@@ -153,6 +154,8 @@ def delete_paper(connection: sqlite3.Connection, paper_id: str) -> list[str] | N
     외래 키가 연쇄 삭제를 하지 않으므로 다른 모듈의 표도 여기서 딸린 것부터 지운다: 문맥(출처에 그 논문이 든 packet)과
     그 답변(질문에 붙인 이미지 포함)·예전 공유 허락, 대화·대화 이름, 원문 위치와 주석, 쪽 번역, 추출한 본문(검색 색인은 트리거가 지운다)·추출 작업,
     태그(다른 논문에 없는 태그는 함께), 논문 카드(카드가 packet을 가리키므로 packet보다 먼저)와 프로젝트에 든 자리(프로젝트는 남는다).
+    프로젝트 대화의 packet은 남긴다: 출처가 프로젝트의 모든 논문이라 지우면 다른 논문을 견준 대화가 통째로 사라진다. 그 대화에서 이
+    논문을 짚은 근거는 더는 열리지 않는다(2026-11-30).
     본문 추출 중(RUNNING)인지는 호출자가 먼저 본다."""
     if connection.execute("SELECT 1 FROM papers WHERE paper_id = ? AND owner_id = ?", (paper_id, LOCAL_OWNER_ID)).fetchone() is None:
         return None
@@ -162,8 +165,8 @@ def delete_paper(connection: sqlite3.Connection, paper_id: str) -> list[str] | N
     packets = [
         row["packet_id"]
         for row in connection.execute(
-            "SELECT packet_id FROM context_packets AS p WHERE EXISTS (SELECT 1 FROM json_each(p.content_json, '$.sources') AS s"
-            " WHERE json_extract(s.value, '$.paper_id') = ?)",
+            "SELECT packet_id FROM context_packets AS p WHERE json_extract(p.content_json, '$.project') IS NULL"
+            " AND EXISTS (SELECT 1 FROM json_each(p.content_json, '$.sources') AS s WHERE json_extract(s.value, '$.paper_id') = ?)",
             (paper_id,),
         )
     ]

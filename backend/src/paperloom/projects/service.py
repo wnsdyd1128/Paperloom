@@ -58,7 +58,7 @@ class ProjectService:
 
     def get(self, project_id: str) -> ProjectOut | None:
         with closing(connect(self._db_path)) as connection:
-            return _project(connection, project_id)
+            return load_project(connection, project_id)
 
     def update(self, project_id: str, patch: ProjectPatch) -> ProjectOut | None:
         with closing(connect(self._db_path)) as connection, connection:
@@ -73,10 +73,17 @@ class ProjectService:
         return self._get(project_id)
 
     def delete(self, project_id: str) -> bool:
-        """프로젝트만 지운다. 논문과 카드는 서재에 남는다."""
+        """프로젝트와 그 대화를 지운다(대화의 답은 버린다: 다른 대화를 지울 때와 같이 지우지 않고 버린 때를 남긴다). 논문과 카드는
+        서재에 남는다."""
         with closing(connect(self._db_path)) as connection, connection:
             if not _exists(connection, project_id):
                 return False
+            connection.execute(
+                "UPDATE answers SET discarded_at = ? WHERE discarded_at IS NULL AND packet_id IN"
+                " (SELECT packet_id FROM context_packets WHERE json_extract(content_json, '$.project.project_id') = ?)",
+                (utc_now(), project_id),
+            )
+            connection.execute("DELETE FROM project_chat_titles WHERE project_id = ?", (project_id,))
             connection.execute("DELETE FROM project_papers WHERE project_id = ?", (project_id,))
             connection.execute("DELETE FROM projects WHERE project_id = ?", (project_id,))
         return True
@@ -120,7 +127,8 @@ def _exists(connection: sqlite3.Connection, project_id: str) -> bool:
     return connection.execute("SELECT 1 FROM projects WHERE project_id = ? AND owner_id = ?", (project_id, LOCAL_OWNER_ID)).fetchone() is not None
 
 
-def _project(connection: sqlite3.Connection, project_id: str) -> ProjectOut | None:
+def load_project(connection: sqlite3.Connection, project_id: str) -> ProjectOut | None:
+    """연결 안에서 프로젝트를 읽는다(프로젝트 대화의 packet도 이것으로 지침·논문·카드를 읽는다, context.project)."""
     row = connection.execute(f"{_SUMMARY} WHERE p.project_id = ? AND p.owner_id = ?", (project_id, LOCAL_OWNER_ID)).fetchone()
     if row is None:
         return None

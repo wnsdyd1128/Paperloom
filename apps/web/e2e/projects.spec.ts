@@ -125,3 +125,72 @@ test("프로젝트: 만들고, 서재의 논문을 넣고, 카드를 만들어 �
   expect((await page.request.get(`/api/v1/projects/${projectId}`)).status()).toBe(404);
   expect((await page.request.get(`/api/v1/versions/${digital.versionId}/card`)).status()).toBe(200);
 });
+
+test("프로젝트 대화: 지침과 카드로 묻고, 원문을 붙이면 그 본문을 한 번 보내고, 근거로 그 논문의 문단을 연다", async ({ page }, testInfo) => {
+  test.skip(testInfo.project.name !== "dpr-1", "프로젝트 화면은 DPR과 무관하다");
+  const digital = await uploadPdf(page, pdf("text-digital.pdf"), "text-digital.pdf");
+  const mixed = await uploadPdf(page, pdf("text-mixed.pdf"), "text-mixed.pdf");
+  await extracted(page, digital.paperId);
+  await extracted(page, mixed.paperId);
+  const project = await (await page.request.post("/api/v1/projects", { data: { name: `E2E 대화 ${Date.now()}`, instructions: "목표와 기법을 표로 견준다" } })).json();
+  await page.request.post(`/api/v1/projects/${project.project_id}/papers`, { data: { paper_ids: [digital.paperId, mixed.paperId] } });
+  // digital 카드: 카드 packet의 근거 2(2쪽)를 짚는다. 프로젝트 packet에서도 digital이 첫 논문이라 같은 번호다
+  const cardPacket = await (await page.request.post("/api/v1/context-packets", { data: { intent: "summarize", question: "카드", scope: "paper", version_id: digital.versionId } })).json();
+  const fields = { goal: ["디지털 논문의 목표 [근거 2¶1]"], method: [], data: [], results: [], limitations: [] };
+  const card = await page.request.put(`/api/v1/versions/${digital.versionId}/card`, { data: { packet_id: cardPacket.packet_id, model: "sonnet", language: "ko", fields } });
+  expect(card.status()).toBe(200);
+
+  await page.goto(`/projects/${project.project_id}`);
+  const chat = page.getByRole("complementary", { name: "프로젝트 대화" });
+  await expect(chat.getByText("이 프로젝트의 지침과 논문 카드를 바탕으로")).toBeVisible();
+  await expect(chat.getByRole("button", { name: "범위" })).toHaveCount(0); // 범위 대신 원문 붙이기
+
+  // 1) 첫 질문은 지침과 카드를 보낸다(원문·파일 도구 없이)
+  let before = fakeRuns().length;
+  await chat.getByLabel("질문").fill("두 논문의 목표를 견줘 주세요");
+  await chat.getByLabel("질문").press("Enter");
+  await expect(chat.locator(".chat-turn:not(.is-pending) .chat-answer")).toHaveCount(1, { timeout: 30_000 });
+  let [run] = fakeRuns().slice(before);
+  let sent = run.message.message.content.map((block) => block.text ?? "").join("");
+  expect(sent).toContain("## 프로젝트 「");
+  expect(sent).toContain("목표와 기법을 표로 견준다");
+  expect(sent).toContain("  - 디지털 논문의 목표 [근거 2¶1]");
+  expect(sent).not.toContain("## 원문");
+  expect(run.args[run.args.indexOf("--tools") + 1]).toBe("Skill");
+
+  // 2) 원문을 붙이면 그 논문의 본문을 함께 보내고, 질문 위에 그 논문이 보인다
+  await chat.getByRole("button", { name: /^원문 붙이기/ }).click();
+  await page.getByRole("menuitemcheckbox", { name: /fixture digital/ }).click();
+  await page.keyboard.press("Escape");
+  await expect(chat.getByLabel("원문을 붙인 논문")).toContainText("fixture digital");
+  before = fakeRuns().length;
+  await chat.getByLabel("질문").fill("원문에서 방법을 찾아 주세요");
+  await chat.getByLabel("질문").press("Enter");
+  await expect(chat.locator(".chat-turn:not(.is-pending) .chat-answer")).toHaveCount(2, { timeout: 30_000 });
+  [run] = fakeRuns().slice(before);
+  sent = run.message.message.content.map((block) => block.text ?? "").join("");
+  expect(sent).toContain("## 원문 (사용자가 붙인 논문)");
+  expect(sent).toMatch(/### \[근거 1\] 논문 본문 · Paperloom text fixture digital \(synthetic\) · 1쪽/);
+  await expect(chat.locator(".chat-turn").nth(1).locator(".chat-full-text")).toContainText("fixture digital");
+  // 이 대화에 보낸 원문은 다시 고를 수 없다
+  await chat.getByRole("button", { name: /^원문 붙이기/ }).click();
+  await expect(page.getByRole("menuitemcheckbox", { name: /fixture digital/ })).toBeDisabled();
+  await page.keyboard.press("Escape");
+
+  // 3) 답의 근거 표시를 누르면 그 논문의 그 쪽 문단을 연다. 프로젝트 대화는 그 논문의 대화 목록에 들지 않는다
+  await chat.locator(".chat-turn").first().locator(".chat-answer .cite-chip").first().click();
+  await expect(page).toHaveURL(new RegExp(`/reader/${digital.paperId}\\?version=${digital.versionId}&page=1&block=`));
+  const paperAnswers = (await (await page.request.get(`/api/v1/answers?paper_id=${digital.paperId}&limit=200`)).json()).answers;
+  expect(paperAnswers.filter((answer: { project_id?: string | null }) => answer.project_id === project.project_id)).toHaveLength(0);
+  await page.goBack();
+  await expect(chat.locator(".chat-turn:not(.is-pending) .chat-answer")).toHaveCount(2); // 돌아오면 그 대화가 그대로다
+
+  // 4) 머리의 "대화"로 대화 칸을 닫고 연다. 프로젝트를 지우면 그 대화의 답도 버린다
+  await page.getByRole("button", { name: "대화", exact: true }).click();
+  await expect(chat).toBeHidden();
+  await page.getByRole("button", { name: "대화", exact: true }).click();
+  await expect(chat).toBeVisible();
+  expect((await page.request.delete(`/api/v1/projects/${project.project_id}`)).status()).toBe(204);
+  const left = (await (await page.request.get(`/api/v1/answers?project_id=${project.project_id}`)).json()).answers;
+  expect(left).toHaveLength(0);
+});

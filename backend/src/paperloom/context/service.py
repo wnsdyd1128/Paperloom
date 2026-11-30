@@ -22,9 +22,11 @@ from paperloom.context.models import (
     ContextPacketOut,
     Limits,
     PacketContent,
+    PacketProject,
     PacketStatusPatch,
     Source,
 )
+from paperloom.context.project import ProjectPacketError, project_context
 from paperloom.documents import repository as documents
 from paperloom.documents import text_repository
 from paperloom.documents.headings import headings, section_paths
@@ -63,6 +65,8 @@ class ContextService:
         어느 쪽까지(until_page)는 앞쪽부터 그 쪽까지와 그 뒤의 참고문헌 쪽이다. 한도에 걸리면 뒤쪽(참고문헌부터)이 빠진다.
         쪽 둘레(around_page)는 그 쪽과 앞뒤 한 쪽, 그리고 참고문헌 쪽이다(쪽 차례로)."""
         scope = request.resolved_scope
+        if scope == "project":
+            return self._create_project(request)
         choices = []
         for index, item in enumerate(request.anchors):
             anchor = self._anchors.get(item.anchor_id)  # 소유 범위 밖은 없는 것과 같다
@@ -115,7 +119,17 @@ class ContextService:
             evidence = [*evidence, *text_evidence]
         return self._store(request, evidence, limits, sources, scope_page)
 
-    def _store(self, request: ContextPacketIn, evidence, limits, sources, scope_page: int | None) -> ContextPacketOut:
+    def _create_project(self, request: ContextPacketIn) -> ContextPacketOut:
+        """프로젝트 대화: 지침·카드와, 원문을 붙인 논문의 본문(논문마다 본문 한도까지, context.project)"""
+        budget = request.paper_text_chars or self._paper_text_chars()
+        with closing(connect(self._db_path)) as connection:
+            try:
+                evidence, limits, sources, project = project_context(connection, request.project_id, request.full_text_papers, budget, version_text)
+            except ProjectPacketError as error:
+                raise InvalidPacket(error.message, error.details) from None
+        return self._store(request, evidence, limits, sources, None, project)
+
+    def _store(self, request: ContextPacketIn, evidence, limits, sources, scope_page: int | None, project: PacketProject | None = None) -> ContextPacketOut:
         content = PacketContent(
             intent=request.intent,
             question=request.question,
@@ -124,6 +138,7 @@ class ContextService:
             limits=limits,
             scope=request.resolved_scope,
             scope_page=scope_page,
+            project=project,
         )
         digest = content_sha256(content)
         packet_id, created_at = str(uuid.uuid4()), utc_now()

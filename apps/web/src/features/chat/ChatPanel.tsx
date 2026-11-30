@@ -25,12 +25,14 @@ import {
   renameSession,
   type Session,
   type SessionMeta,
+  type SessionOwner,
   sessionsOf,
 } from "./sessions";
 import { invokedSkill, matchingSkills, skillPrompt, skillQuery, splitSkill } from "./skillCommand";
 import { SkillChip } from "./SkillChip";
 import { MOTION_STYLE, StreamingAnswer } from "./StreamingAnswer";
-import { type ChatScope, planTurn } from "./turnPlan";
+import { FullTextPicker } from "./FullTextPicker";
+import { type ChatScope, planProjectTurn, planTurn, sentFullText } from "./turnPlan";
 
 /**
  * Reader가 대화 칸에 넘기는 일. nonce가 바뀔 때마다 한 번 처리하고, 대화 목록을 받은 뒤에 처리한다.
@@ -63,28 +65,54 @@ function storedScope(): ChatScope {
   }
 }
 
+/** 프로젝트 대화의 논문 하나(원문 붙이기 목록) */
+export type ChatProjectPaper = Readonly<{ paperId: string; title: string }>;
+
+/**
+ * 대화가 딸린 곳. 논문은 Reader 사이드바 대화(범위 논문 본문·현재 쪽, 고른 위치 붙이기, 스킬), 프로젝트는 프로젝트 화면 대화
+ * (2026-11-30 사용자 요청: 지침과 논문 카드를 늘 보내고, 사용자가 원문을 붙인 논문만 그 본문을 보낸다).
+ */
+export type ChatOwner =
+  | Readonly<{
+      kind: "paper";
+      paperId: string;
+      /** 범위(논문 본문·현재 쪽)의 본문을 읽을 논문 버전 */
+      versionId: string;
+      /** 지금 보고 있는 쪽 (0부터). 범위 "현재 쪽"이 보낸다 */
+      pageIndex: number;
+    }>
+  | Readonly<{
+      kind: "project";
+      projectId: string;
+      /** 원문을 붙일 수 있는 논문(넣은 차례) */
+      papers: readonly ChatProjectPaper[];
+      /** 프로젝트(지침·논문·카드)를 마지막으로 바꾼 때. 그 뒤의 첫 질문은 바뀐 지침·카드를 다시 보낸다 */
+      changedAt: string;
+    }>;
+
+const NO_SESSIONS: ReadonlySet<string> = new Set();
+const MAX_FULL_TEXT = 3; // 한 차례에 원문을 붙이는 논문 수 (backend context.models MAX_FULL_TEXT_PAPERS)
+
 type Props = Readonly<{
-  paperId: string;
-  /** 범위(논문 본문·현재 쪽)의 본문을 읽을 논문 버전 */
-  versionId: string;
-  /** 지금 보고 있는 쪽 (0부터). 범위 "현재 쪽"이 보낸다 */
-  pageIndex: number;
+  owner: ChatOwner;
   bridge: Bridge;
-  request: ChatRequest | null;
+  request?: ChatRequest | null;
   /** 이 패널이 보이는지. 보이게 되면 입력칸에 포커스를 둔다 */
   visible: boolean;
   /** 원문 위 창에서 이어지는 대화. 사이드바 대화 목록에서 뺀다 */
-  hiddenSessions: ReadonlySet<string>;
+  hiddenSessions?: ReadonlySet<string>;
   onShowCitation: (citation: Citation) => void;
-  onShowAnchor: (anchorId: string) => void;
-  onShowPage: (pageNumber: number) => void;
+  /** 질문 위 인용(고른 위치)을 눌렀을 때 */
+  onShowAnchor?: (anchorId: string) => void;
+  /** 답의 쪽 표기(p.19)를 눌렀을 때. 없으면 쪽 표기는 글자로만 보인다(프로젝트 대화는 어느 논문의 쪽인지 모른다) */
+  onShowPage?: (pageNumber: number) => void;
   /** 답 안의 아티팩트를 열 때 (Reader 본문 위 창) */
   onOpenArtifact: (artifact: Artifact) => void;
   /** 답을 버렸을 때 (선택 설명·질문 목록이 그 대화의 차례 수를 맞춘다) */
-  onDiscarded: (answer: Answer) => void;
+  onDiscarded?: (answer: Answer) => void;
   /** 대화 이름을 바꿨을 때·대화를 지웠을 때 (원문 위에서 옮겨 온 대화면 선택 설명·질문 목록도 맞춘다) */
-  onSessionRenamed: (sessionId: string, title: string) => void;
-  onSessionDeleted: (sessionId: string) => void;
+  onSessionRenamed?: (sessionId: string, title: string) => void;
+  onSessionDeleted?: (sessionId: string) => void;
   /** 이 대화를 새 탭으로 분리한다(지금 대화의 ID, 새 대화면 null). 없으면 분리 단추가 없다(이미 분리한 탭) */
   onDetach?: (sessionId: string | null) => void;
 }>;
@@ -104,23 +132,29 @@ const LIST_LIMIT = 200;
  * "B+C", skillCommand.ts). 스킬 질문은 범위와 상관없이 논문 본문과 함께 보낸다(스킬이 논문 전체를 읽는다).
  * 고른 스킬 이름은 입력칸 앞의 칩이 되고 글에는 인자만 남는다(SkillChip.tsx, 2026-11-19 사용자 요청). ×나 맨 앞에서
  * Backspace로 뺀다. 보낼 때 `/이름 인자`로 합친다. 보낸 질문 말풍선에서도 스킬 이름은 칩으로 보인다.
+ * 프로젝트 화면의 대화(owner.kind "project", 2026-11-30)도 이 칸이다: 범위·고른 위치·스킬 대신 "원문 붙이기"(FullTextPicker.tsx)로
+ * 그 논문의 본문을 함께 보낸다(planProjectTurn).
  */
-export function ChatPanel({ paperId, versionId, pageIndex, bridge, request, visible, hiddenSessions, onShowCitation, onShowAnchor, onShowPage, onOpenArtifact, onDiscarded, onSessionRenamed, onSessionDeleted, onDetach }: Props) {
-  const [answers, setAnswers] = useState<readonly Answer[]>([]); // 이 논문의 대화 답, 오래된 것부터
+export function ChatPanel({ owner, bridge, request = null, visible, hiddenSessions = NO_SESSIONS, onShowCitation, onShowAnchor, onShowPage, onOpenArtifact, onDiscarded, onSessionRenamed, onSessionDeleted, onDetach }: Props) {
+  // 만드는 중인 차례·답 저장 소식의 열쇠(runningTurn.ts). 논문은 논문 ID, 프로젝트는 "project:" 앞붙이
+  const turnKey = owner.kind === "paper" ? owner.paperId : `project:${owner.projectId}`;
+  const sessionOwner: SessionOwner = owner.kind === "paper" ? { paper_id: owner.paperId } : { project_id: owner.projectId };
+  const [answers, setAnswers] = useState<readonly Answer[]>([]); // 이 논문(프로젝트)의 대화 답, 오래된 것부터
   // 답을 처음 받는 동안은 지금 대화(가장 최근 대화)를 아직 모른다. 그동안 패널을 aria-busy로 둔다.
   const [loading, setLoading] = useState(true);
   // undefined: 아직 고르지 않음(가장 최근 대화를 연다), null: 새 대화. 답을 만드는 중에 돌아왔으면 그 차례의 대화를 연다
   const [chosen, setChosen] = useState<string | null | undefined>(() => {
-    const turn = runningTurn(paperId);
+    const turn = runningTurn(turnKey);
     return turn ? turn.session : undefined;
   });
   const [historyOpen, setHistoryOpen] = useState(false);
   const [meta, setMeta] = useState<ReadonlyMap<string, SessionMeta>>(new Map()); // 이름·갈라져 나온 대화
-  const [fork, setFork] = useState<ForkDraft | null>(() => runningTurn(paperId)?.fork ?? null);
+  const [fork, setFork] = useState<ForkDraft | null>(() => runningTurn(turnKey)?.fork ?? null);
   const [notice, setNotice] = useState<string | null>(null);
   const [renaming, setRenaming] = useState<string | null>(null);
-  const pending = useRunningTurn(paperId);
+  const pending = useRunningTurn(turnKey);
   const [attachments, setAttachments] = useState<readonly Anchor[]>([]);
+  const [fullText, setFullText] = useState<readonly string[]>([]); // 프로젝트 대화: 원문을 붙인 논문
   const [images, setImages] = useState<readonly AttachedImage[]>([]); // 질문에 붙인 이미지
   const [question, setQuestion] = useState("");
   const [scope, setScope] = useState<ChatScope>(storedScope);
@@ -147,13 +181,13 @@ export function ChatPanel({ paperId, versionId, pageIndex, bridge, request, visi
   );
 
   const reload = () =>
-    listAnswers({ paperId, origin: "claude_code", limit: LIST_LIMIT }).then((list) => {
+    listAnswers({ ...(owner.kind === "paper" ? { paperId: owner.paperId } : { projectId: owner.projectId }), origin: "claude_code", limit: LIST_LIMIT }).then((list) => {
       const ordered = [...list].reverse();
       setAnswers(ordered);
       return ordered;
     });
 
-  const reloadMeta = () => listSessionMeta(paperId).then(setMeta);
+  const reloadMeta = () => listSessionMeta(sessionOwner).then(setMeta);
 
   useEffect(() => {
     setLoading(true);
@@ -161,13 +195,13 @@ export function ChatPanel({ paperId, versionId, pageIndex, bridge, request, visi
       .catch(() => undefined)
       .finally(() => setLoading(false));
     void reloadMeta().catch(() => undefined);
-  }, [paperId]);
+  }, [turnKey]);
 
   // 이 논문의 차례가 끝나면(이 칸에서 물었든, 답을 만드는 중에 나갔다 돌아온 칸이든) 그 결과를 보인다.
   useEffect(
     () =>
       onTurnFinished((finished, turn, outcome) => {
-        if (finished !== paperId) return;
+        if (finished !== turnKey) return;
         setFinished(outcome.kind);
         if (outcome.kind === "done") {
           const { answer } = outcome;
@@ -185,11 +219,12 @@ export function ChatPanel({ paperId, versionId, pageIndex, bridge, request, visi
           // 인자 없이 보낸 스킬("/review-paper")도 칩으로 돌아오게 이름 뒤에 빈칸을 둔다(splitSkill)
           setQuestion((current) => current || (/^\/\S+$/.test(turn.prompt) ? `${turn.prompt} ` : turn.prompt));
           setImages((current) => (current.length > 0 ? current : turn.images));
+          setFullText((current) => (current.length > 0 ? current : (turn.fullText ?? [])));
         } else {
           setError(outcome.message);
         }
       }),
-    [paperId],
+    [turnKey],
   );
 
   const titles = new Map([...meta].map(([id, item]) => [id, item.title]));
@@ -230,10 +265,10 @@ export function ChatPanel({ paperId, versionId, pageIndex, bridge, request, visi
     wasVisible.current = visible;
   }, [visible]);
 
-  // 브리지가 준비되면 스킬 목록을 받는다(브리지를 다시 켜면 다시 받는다)
+  // 브리지가 준비되면 스킬 목록을 받는다(브리지를 다시 켜면 다시 받는다). 스킬은 논문 한 편을 읽는 일이라 프로젝트 대화에는 없다
   const bridgeReady = bridge.health !== "checking" && bridge.health?.ready === true;
   useEffect(() => {
-    if (!bridgeReady) return;
+    if (!bridgeReady || owner.kind !== "paper") return;
     let live = true;
     void bridge
       .resolveUrl()
@@ -257,6 +292,8 @@ export function ChatPanel({ paperId, versionId, pageIndex, bridge, request, visi
   // 갈래면 이어받은 차례도 대화의 일부다(모델이 그 차례를 안다). 범위 본문을 다시 보낼지도 그것까지 보고 정한다.
   const { inherited, own } = conversationTurns(answers, session, links, fork && { parent: fork.parent, at: fork.at });
   const turns = [...inherited, ...own];
+  const sentText = sentFullText(turns); // 프로젝트 대화: 이 대화에 이미 원문을 보낸 논문
+  const paperTitle = (id: string) => (owner.kind === "project" ? owner.papers.find((paper) => paper.paperId === id)?.title : undefined) ?? "프로젝트에서 뺀 논문";
 
   // 새 답이 오면 맨 아래로 내린다. 만드는 중인 답은 칸 높이가 spring으로 늘어나므로 늘 때마다 내린다(StreamingAnswer).
   const scrollToEnd = () => {
@@ -269,8 +306,8 @@ export function ChatPanel({ paperId, versionId, pageIndex, bridge, request, visi
    * 차례 하나를 브리지에 보낸다. 만드는 중인 차례와 그 결과는 runningTurn.ts를 거친다: 답을 받는 중에 이 칸이 사라져도
    * (서재로 나감) 답을 계속 받고, 돌아온 칸이 이어 보인다. 갈래 기록은 칸이 없어도 남긴다.
    */
-  async function send(packetId: string, prompt: string, quote: readonly AnswerContext[], attached: readonly AttachedImage[] = []) {
-    if (runningTurn(paperId)) {
+  async function send(packetId: string, prompt: string, quote: readonly AnswerContext[], attached: readonly AttachedImage[] = [], originals: readonly string[] = []) {
+    if (runningTurn(turnKey)) {
       setError("앞 질문의 답을 만드는 중입니다. 끝난 뒤 다시 보내세요.");
       return;
     }
@@ -279,7 +316,7 @@ export function ChatPanel({ paperId, versionId, pageIndex, bridge, request, visi
     setFinished(null);
     const draft = forkRef.current; // 갈래면 원래 대화를 이어받은 새 대화로 묻는다
     const session = sessionRef.current;
-    startTurn(paperId, { prompt, quote, images: attached, text: "", runId: null, session, fork: draft });
+    startTurn(turnKey, { prompt, quote, images: attached, text: "", runId: null, session, fork: draft, fullText: originals });
     let outcome = null as TurnOutcome | null;
     try {
       const url = await bridge.resolveUrl();
@@ -287,13 +324,13 @@ export function ChatPanel({ paperId, versionId, pageIndex, bridge, request, visi
       const sending = attached.length > 0 ? { images: attached.map(({ media_type, data }) => ({ media_type, data })) } : {};
       const body = { packet_id: packetId, question: prompt, session_id: draft?.parent ?? session, model, ...forking, ...sending };
       await askClaude(url, body, (event) => {
-        if (event.type === "start") updateTurn(paperId, (turn) => ({ ...turn, runId: event.run_id }));
-        if (event.type === "delta") updateTurn(paperId, (turn) => ({ ...turn, text: turn.text + event.text }));
+        if (event.type === "start") updateTurn(turnKey, (turn) => ({ ...turn, runId: event.run_id }));
+        if (event.type === "delta") updateTurn(turnKey, (turn) => ({ ...turn, text: turn.text + event.text }));
         if (event.type === "done") {
           outcome = { kind: "done", answer: event.answer };
           const created = event.answer.session_id;
           if (draft && created) {
-            void recordFork(created, paperId, { parent: draft.parent, at: draft.at }, draft.title).catch(() =>
+            void recordFork(created, sessionOwner, { parent: draft.parent, at: draft.at }, draft.title).catch(() =>
               setError("갈래를 기록하지 못했습니다. 답은 저장됐습니다."),
             );
           }
@@ -306,7 +343,7 @@ export function ChatPanel({ paperId, versionId, pageIndex, bridge, request, visi
       });
     } finally {
       // 흐름을 읽다 예외가 나도 차례를 끝낸다(남으면 이 논문에서 다시 묻지 못한다)
-      finishTurn(paperId, outcome ?? { kind: "error", message: "답을 받는 중에 연결이 끊겼습니다. 답이 저장됐는지 잠시 뒤 확인하세요." });
+      finishTurn(turnKey, outcome ?? { kind: "error", message: "답을 받는 중에 연결이 끊겼습니다. 답이 저장됐는지 잠시 뒤 확인하세요." });
     }
   }
 
@@ -333,7 +370,11 @@ export function ChatPanel({ paperId, versionId, pageIndex, bridge, request, visi
    * 보내지 못하면 false를 돌려준다(입력칸 글은 그대로 둔다).
    */
   async function ask(prompt: string, askScope: ChatScope, intent: Intent = "ask", withAttachments = true): Promise<boolean> {
-    const plan = planTurn({ question: prompt, scope: askScope, pageIndex, versionId, attachments: withAttachments ? attachments : [], turns, intent });
+    const originals = owner.kind === "project" && withAttachments ? fullText.filter((id) => !sentText.has(id)) : [];
+    const plan =
+      owner.kind === "paper"
+        ? planTurn({ question: prompt, scope: askScope, pageIndex: owner.pageIndex, versionId: owner.versionId, attachments: withAttachments ? attachments : [], turns, intent })
+        : planProjectTurn({ question: prompt, projectId: owner.projectId, fullText: originals, turns, changedAt: owner.changedAt, intent });
     let packetId = plan.kind === "reuse" ? plan.packetId : "";
     let quote: readonly AnswerContext[] = [];
     if (plan.kind === "new") {
@@ -349,8 +390,9 @@ export function ChatPanel({ paperId, versionId, pageIndex, bridge, request, visi
     if (withAttachments) {
       setAttachments([]);
       setImages([]);
+      setFullText([]);
     }
-    await send(packetId, prompt, quote, attached);
+    await send(packetId, prompt, quote, attached, originals);
     return true;
   }
 
@@ -465,7 +507,7 @@ export function ChatPanel({ paperId, versionId, pageIndex, bridge, request, visi
     void discardAnswer(answer.answer_id)
       .then(() => {
         setAnswers((current) => current.filter((item) => item.answer_id !== answer.answer_id));
-        onDiscarded(answer);
+        onDiscarded?.(answer);
       })
       .catch(() => setError("답을 버리지 못했습니다."));
 
@@ -473,9 +515,9 @@ export function ChatPanel({ paperId, versionId, pageIndex, bridge, request, visi
     setRenaming(null);
     if (!title.trim() || title.trim() === item.title) return;
     try {
-      const saved = await renameSession(item.id, paperId, title);
+      const saved = await renameSession(item.id, sessionOwner, title);
       setMeta((current) => new Map(current).set(item.id, { title: saved, fork: current.get(item.id)?.fork ?? null }));
-      onSessionRenamed(item.id, saved);
+      onSessionRenamed?.(item.id, saved);
     } catch {
       setError("대화 이름을 바꾸지 못했습니다.");
     }
@@ -491,7 +533,7 @@ export function ChatPanel({ paperId, versionId, pageIndex, bridge, request, visi
     }
     setAnswers((current) => current.filter((answer) => answer.session_id !== item.id));
     if (item.id === session) setChosen(null);
-    onSessionDeleted(item.id);
+    onSessionDeleted?.(item.id);
   }
 
   const choose = (id: string | null) => {
@@ -559,7 +601,7 @@ export function ChatPanel({ paperId, versionId, pageIndex, bridge, request, visi
         <Icon name={historyOpen ? "chevronUp" : "chevronDown"} size={14} />
       </button>
       {historyOpen && (
-        <ul className="chat-history" aria-label="이 논문의 대화">
+        <ul className="chat-history" aria-label={owner.kind === "paper" ? "이 논문의 대화" : "이 프로젝트의 대화"}>
           <li>
             <button type="button" className={session === null && fork === null ? "is-active" : undefined} onClick={() => choose(null)}>
               <span>새 대화</span>
@@ -589,7 +631,7 @@ export function ChatPanel({ paperId, versionId, pageIndex, bridge, request, visi
       )}
       {!ready && <BridgeStatus bridge={bridge} />}
       <div className="chat-messages" ref={messagesRef} aria-live="polite">
-        {turns.length === 0 && !pending && <ChatGuide />}
+        {turns.length === 0 && !pending && (owner.kind === "paper" ? <ChatGuide /> : <ProjectChatGuide />)}
         {turns.map((answer, index) => (
           <Fragment key={answer.answer_id}>
             {index === inherited.length && index > 0 && <ForkDivider />}
@@ -597,6 +639,7 @@ export function ChatPanel({ paperId, versionId, pageIndex, bridge, request, visi
               answer={answer}
               inherited={index < inherited.length}
               showQuote={turns[index - 1]?.packet_id !== answer.packet_id}
+              fullText={(answer.full_text_papers ?? []).map(paperTitle)}
               skills={skills}
               onShowCitation={onShowCitation}
               onShowAnchor={onShowAnchor}
@@ -610,7 +653,14 @@ export function ChatPanel({ paperId, versionId, pageIndex, bridge, request, visi
         {inherited.length > 0 && own.length === 0 && <ForkDivider />}
         {pending && (
           <div className="chat-turn is-pending" style={MOTION_STYLE}>
-            <UserBubble prompt={pending.prompt} quote={pending.quote} images={pending.images.map((image) => image.url)} skills={skills} onShowAnchor={onShowAnchor} />
+            <UserBubble
+              prompt={pending.prompt}
+              quote={pending.quote}
+              fullText={(pending.fullText ?? []).map(paperTitle)}
+              images={pending.images.map((image) => image.url)}
+              skills={skills}
+              onShowAnchor={onShowAnchor}
+            />
             <div className="chat-answer">
               <StreamingAnswer text={pending.text} onGrow={scrollToEnd} />
             </div>
@@ -683,6 +733,20 @@ export function ChatPanel({ paperId, versionId, pageIndex, bridge, request, visi
               ))}
             </ul>
           )}
+          {fullText.length > 0 && (
+            <ul className="chat-attachments" aria-label="원문을 붙인 논문">
+              {fullText.map((id) => (
+                <li key={id} className="chat-chip">
+                  <span>
+                    <b>원문</b> {paperTitle(id)}
+                  </span>
+                  <button type="button" aria-label={`${paperTitle(id)} 원문 빼기`} onClick={() => setFullText((current) => current.filter((item) => item !== id))}>
+                    <Icon name="x" size={14} />
+                  </button>
+                </li>
+              ))}
+            </ul>
+          )}
           {images.length > 0 && (
             <ul className="chat-images" aria-label="질문에 붙인 이미지">
               {images.map((image, index) => (
@@ -744,17 +808,31 @@ export function ChatPanel({ paperId, versionId, pageIndex, bridge, request, visi
                 event.target.value = ""; // 같은 파일을 다시 골라도 붙는다
               }}
             />
-            <label className="chip-select" title={SCOPES.find((item) => item.value === scope)?.title(preferences.paper_text_chars)}>
-              <span className="chip-select-label">범위:</span>
-              <select aria-label="범위" value={scope} onChange={(event) => chooseScope(event.target.value as ChatScope)}>
-                {SCOPES.map((item) => (
-                  <option key={item.value} value={item.value} title={item.title(preferences.paper_text_chars)}>
-                    {item.label}
-                  </option>
-                ))}
-              </select>
-              <Icon name="chevronDown" size={14} />
-            </label>
+            {owner.kind === "paper" ? (
+              <label className="chip-select" title={SCOPES.find((item) => item.value === scope)?.title(preferences.paper_text_chars)}>
+                <span className="chip-select-label">범위:</span>
+                <select aria-label="범위" value={scope} onChange={(event) => chooseScope(event.target.value as ChatScope)}>
+                  {SCOPES.map((item) => (
+                    <option key={item.value} value={item.value} title={item.title(preferences.paper_text_chars)}>
+                      {item.label}
+                    </option>
+                  ))}
+                </select>
+                <Icon name="chevronDown" size={14} />
+              </label>
+            ) : (
+              <FullTextPicker
+                papers={owner.papers}
+                chosen={fullText}
+                sent={sentText}
+                max={MAX_FULL_TEXT}
+                paperChars={preferences.paper_text_chars}
+                onChange={(next) => {
+                  setFullText(next);
+                  inputRef.current?.focus();
+                }}
+              />
+            )}
             <label className="chip-select">
               <select aria-label="모델" value={model ?? ""} onChange={(event) => setModel((event.target.value || null) as ChatModel | null)}>
                 {CHAT_MODELS.map((choice) => (
@@ -785,7 +863,11 @@ export function ChatPanel({ paperId, versionId, pageIndex, bridge, request, visi
             </div>
           </div>
         </div>
-        <p className="chat-note">이 PC의 Claude Code · 구독 사용량. 고른 근거와 질문, 붙인 이미지가 Anthropic으로 전송됩니다.</p>
+        <p className="chat-note">
+          {owner.kind === "paper"
+            ? "이 PC의 Claude Code · 구독 사용량. 고른 근거와 질문, 붙인 이미지가 Anthropic으로 전송됩니다."
+            : "이 PC의 Claude Code · 구독 사용량. 지침·카드와 질문, 붙인 원문·이미지가 Anthropic으로 전송됩니다."}
+        </p>
       </form>
     </section>
   );
@@ -800,6 +882,7 @@ function Turn({
   answer,
   inherited = false,
   showQuote,
+  fullText,
   skills,
   onShowCitation,
   onShowAnchor,
@@ -812,10 +895,12 @@ function Turn({
   /** 갈래가 이어받은 차례: 흐리게 보이고 버리지 못한다(원래 대화의 답이다) */
   inherited?: boolean;
   showQuote: boolean;
+  /** 프로젝트 대화: 이 차례 packet에 원문을 붙인 논문의 제목(질문 위 인용과 같이, 새 packet의 차례에만 보인다) */
+  fullText: readonly string[];
   skills: readonly ChatSkill[];
   onShowCitation: (citation: Citation) => void;
-  onShowAnchor: (anchorId: string) => void;
-  onShowPage: (pageNumber: number) => void;
+  onShowAnchor?: (anchorId: string) => void;
+  onShowPage?: (pageNumber: number) => void;
   onOpenArtifact: (artifact: Artifact) => void;
   onDiscard: (answer: Answer) => void;
   /** 이 답까지 이어받은 갈래를 시작한다. 답을 만드는 중이면 null */
@@ -825,7 +910,14 @@ function Turn({
   const { preferences } = usePreferences();
   return (
     <div className={inherited ? "chat-turn is-inherited" : "chat-turn"} data-answer-id={answer.answer_id}>
-      <UserBubble prompt={answer.prompt ?? answer.question} quote={showQuote ? answer.context : []} images={answer.images ?? []} skills={skills} onShowAnchor={onShowAnchor} />
+      <UserBubble
+        prompt={answer.prompt ?? answer.question}
+        quote={showQuote ? answer.context : []}
+        fullText={showQuote ? fullText : []}
+        images={answer.images ?? []}
+        skills={skills}
+        onShowAnchor={onShowAnchor}
+      />
       <div className="chat-answer">
         <AnswerMarkdown
           markdown={answer.markdown}
@@ -882,17 +974,20 @@ function Turn({
 function UserBubble({
   prompt,
   quote,
+  fullText = [],
   images,
   skills,
   onShowAnchor,
 }: {
   prompt: string;
   quote: readonly AnswerContext[];
+  /** 프로젝트 대화: 이 질문과 함께 원문을 보낸 논문의 제목 */
+  fullText?: readonly string[];
   /** 질문에 붙인 이미지의 주소 */
   images: readonly string[];
   /** 맨 앞의 `/이름`이 이 스킬이면 입력칸처럼 칩으로 보인다(2026-11-19 사용자 요청). 브리지가 꺼져 목록이 없으면 글 그대로다 */
   skills: readonly ChatSkill[];
-  onShowAnchor: (anchorId: string) => void;
+  onShowAnchor?: (anchorId: string) => void;
 }) {
   const skill = invokedSkill(prompt, skills);
   return (
@@ -905,12 +1000,18 @@ function UserBubble({
         </div>
       )}
       {quote.map((item) => (
-        <button key={item.anchor_id} type="button" className="chat-quote" onClick={() => onShowAnchor(item.anchor_id)} title="원문에서 보기">
+        <button key={item.anchor_id} type="button" className="chat-quote" onClick={() => onShowAnchor?.(item.anchor_id)} title="원문에서 보기">
           {item.image_url ? <img src={item.image_url} alt={`${item.page_index + 1}쪽 영역`} loading="lazy" /> : <span>{excerpt(item.text, 160)}</span>}
           <small>
             {item.kind === "text" ? "글" : (REGION_LABELS[item.kind] ?? "영역")} · {item.page_index + 1}쪽
           </small>
         </button>
+      ))}
+      {fullText.map((title) => (
+        <p key={title} className="chat-quote chat-full-text">
+          <span>{title}</span>
+          <small>원문 · 논문 본문을 함께 보냄</small>
+        </p>
       ))}
       <p className="chat-prompt answer-prompt">
         {skill ? (
@@ -945,6 +1046,23 @@ function ChatGuide() {
           끌어 놓아 붙입니다.
         </li>
         <li>답의 "근거 1" 같은 근거 표시나 p.19 같은 쪽 표기를 누르면 원문 위치로 갑니다. [12] 같은 번호는 논문의 참고문헌입니다.</li>
+      </ul>
+    </div>
+  );
+}
+
+function ProjectChatGuide() {
+  const { preferences } = usePreferences();
+  return (
+    <div className="chat-guide">
+      <p>이 프로젝트의 지침과 논문 카드를 바탕으로 여러 논문을 견주어 묻습니다.</p>
+      <ul>
+        <li>질문마다 지침과 모든 카드를 함께 보냅니다. 카드가 없는 논문은 제목만 보냅니다.</li>
+        <li>
+          카드에 없는 내용은 아래 <strong>원문 붙이기</strong>로 그 논문의 본문을 함께 보냅니다(논문마다 앞쪽부터 {preferences.paper_text_chars.toLocaleString("ko-KR")}자, 한
+          번에 {MAX_FULL_TEXT}편까지). 같은 대화에 한 번 보낸 원문은 다시 보내지 않습니다.
+        </li>
+        <li>답의 "근거 3¶2" 같은 근거 표시를 누르면 그 논문의 원문 문단이 열립니다.</li>
       </ul>
     </div>
   );

@@ -20,7 +20,9 @@ export type EvidenceRole =
   | "following_paragraph"
   | "caption"
   | "region_text"
-  | "paper_text";
+  | "paper_text"
+  /** 프로젝트 대화에서 본문을 보내지 않은 쪽: 카드의 근거 표시가 그 쪽 문단을 가리킨다(글은 비어 있다) */
+  | "paper_page";
 
 /** 근거 역할 이름. 고른 영역(selected_region)은 영역 종류로 부르므로 없다 */
 export const EVIDENCE_ROLE_LABELS: Readonly<Partial<Record<EvidenceRole, string>>> = {
@@ -31,6 +33,7 @@ export const EVIDENCE_ROLE_LABELS: Readonly<Partial<Record<EvidenceRole, string>
   caption: "캡션",
   region_text: "영역 안 글자",
   paper_text: "논문 본문",
+  paper_page: "논문 쪽",
 };
 
 export type Evidence = Readonly<{
@@ -88,13 +91,14 @@ export type ContextPacket = Readonly<{
  * 고른 위치 + 앞쪽부터 page_index쪽까지와 참고문헌 쪽(until_page, 원문 위 설명·질문은 고른 쪽 다음 쪽까지),
  * 고른 위치 + page_index쪽과 앞뒤 한 쪽, 참고문헌 쪽(around_page, 예전 원문 위 설명·질문)
  */
-export type Scope = "selection" | "page" | "paper" | "until_page" | "around_page";
+export type Scope = "selection" | "page" | "paper" | "until_page" | "around_page" | "project";
 
 /**
  * 고른 위치(anchors)와 범위. 범위를 적지 않으면 고른 위치만이고, 고른 위치 없이 논문 버전만 주면 논문 본문이다.
  * page·paper·until_page·around_page 범위는 version_id가 필요하고, page·until_page·around_page는 page_index(0부터),
  * paper·until_page·around_page는
  * 본문 한도(paper_text_chars)를 고를 수 있다.
+ * project 범위(프로젝트 대화)는 project_id만 주고, 원문을 붙인 논문(full_text_papers, 셋까지)은 그 본문을 논문마다 한도까지 함께 보낸다.
  */
 export type PacketRequest = Readonly<{
   intent: Intent;
@@ -104,6 +108,8 @@ export type PacketRequest = Readonly<{
   version_id?: string;
   page_index?: number;
   paper_text_chars?: number;
+  project_id?: string;
+  full_text_papers?: readonly string[];
 }>;
 
 export async function createPacket(request: PacketRequest): Promise<ContextPacket> {

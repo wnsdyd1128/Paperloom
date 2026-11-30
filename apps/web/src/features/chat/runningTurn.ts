@@ -24,6 +24,8 @@ export type RunningTurn = Readonly<{
   session: string | null;
   /** 갈래의 첫 질문이면 그 갈래 */
   fork: ForkDraft | null;
+  /** 프로젝트 대화: 이 질문에 원문을 붙인 논문. 질문 위에 보이고, 중단하면 입력칸에 돌려 둔다 */
+  fullText?: readonly string[];
 }>;
 
 /** 차례가 끝난 결과: 답을 저장했거나, 중단했거나(저장하지 않음), 실패했다 */
