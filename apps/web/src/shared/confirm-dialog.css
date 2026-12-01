@@ -1,0 +1,84 @@
+/*
+ * 확인 창(ConfirmDialog.tsx). 다른 대화상자(100) 위, 우하단 안내(toast, 200) 아래에 둔다. 투명도와 크기는
+ * spring이 매 화면 정하므로 여기에는 처음 모습만 둔다.
+ */
+.confirm-backdrop {
+  position: fixed;
+  inset: 0;
+  z-index: 150;
+  display: grid;
+  place-items: center;
+  padding: var(--space-4);
+  background: color-mix(in srgb, #000 50%, transparent);
+  opacity: 0;
+}
+
+.confirm-dialog {
+  width: min(400px, 100%);
+  padding: var(--space-6);
+  background: var(--color-bg);
+  border-radius: var(--radius-lg);
+  box-shadow: var(--shadow-lg);
+  transform: scale(0.94);
+}
+
+.confirm-top {
+  display: flex;
+  gap: var(--space-4);
+}
+
+.confirm-icon {
+  display: grid;
+  place-items: center;
+  flex: none;
+  width: 36px;
+  height: 36px;
+  border-radius: var(--radius-md);
+  color: var(--color-danger);
+  background: color-mix(in srgb, var(--color-danger) 12%, transparent);
+}
+
+.confirm-copy {
+  min-width: 0;
+  padding-top: 7px; /* 제목 첫 줄을 아이콘 가운데에 맞춘다 */
+  word-break: keep-all; /* 한국어 낱말 중간에서 줄을 바꾸지 않는다("지웁/니다") */
+}
+
+.confirm-copy h2 {
+  margin: 0;
+  font-size: var(--text-lg);
+  font-weight: 600;
+  line-height: 1.4;
+}
+
+.confirm-copy p {
+  margin: var(--space-2) 0 0;
+  font-size: var(--text-md);
+  line-height: 1.55;
+  color: var(--color-neutral-700);
+}
+
+.confirm-copy .confirm-subject {
+  display: -webkit-box;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 2;
+  overflow: hidden;
+  font-weight: 500;
+  color: var(--color-text);
+  overflow-wrap: anywhere;
+}
+
+.confirm-row {
+  display: flex;
+  gap: var(--space-2);
+  margin-top: var(--space-6);
+}
+
+.confirm-row .btn {
+  flex: 1;
+  height: 40px;
+}
+
+.btn-danger { background: var(--color-danger); color: var(--color-bg); }
+.btn-danger:hover:not(:disabled) { background: color-mix(in srgb, var(--color-danger) 86%, var(--color-text)); }
+.btn-danger:active:not(:disabled) { background: color-mix(in srgb, var(--color-danger) 74%, var(--color-text)); }

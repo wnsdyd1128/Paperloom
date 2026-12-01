@@ -12,6 +12,7 @@ import "./projects.css";
 
 import { type FormEvent, useEffect, useRef, useState } from "react";
 
+import { confirmAction } from "../../shared/ConfirmDialog";
 import { ApiError } from "../../shared/http";
 import { Icon } from "../../shared/Icon";
 import type { Citation } from "../answers/api";
@@ -173,7 +174,8 @@ export function ProjectPage({ projectId, bridge, query, onClearQuery, onSearchLi
   }
 
   async function removeProject() {
-    if (!window.confirm(`"${project.name}" 프로젝트를 지울까요?\n\n논문과 카드는 서재에 남고, 이 프로젝트의 대화는 지웁니다.`)) return;
+    const question = { title: "프로젝트를 지울까요?", subject: project.name, body: "논문과 카드는 서재에 남고, 이 프로젝트의 대화는 지웁니다.", confirmLabel: "지우기" };
+    if (!(await confirmAction(question))) return;
     try {
       await deleteProject(project.project_id);
       onBack();
