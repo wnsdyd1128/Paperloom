@@ -285,17 +285,20 @@ test("논문 삭제: 확인 창에서 취소하면 그대로, 확인하면 서�
   const title = await target.locator(".paper-open").innerText();
   const remove = target.getByRole("button", { name: `${title} 삭제` });
 
-  page.once("dialog", (dialog) => void dialog.dismiss());
+  // 확인 창은 취소에 초점을 두고 열린다. Esc로 닫으면 그대로 두고 초점을 삭제 단추로 돌려준다
+  const question = page.getByRole("alertdialog", { name: "논문을 지울까요?" });
   await remove.click();
+  await expect(question.getByRole("button", { name: "취소" })).toBeFocused();
+  await page.keyboard.press("Escape");
+  await expect(question).toHaveCount(0);
+  await expect(remove).toBeFocused();
   await expect(target).toBeVisible();
   expect((await page.request.get(`/api/v1/papers/${uploaded.paperId}`)).status()).toBe(200);
 
-  page.once("dialog", (dialog) => {
-    expect(dialog.message()).toContain(`"${title}" 논문을 지울까요?`);
-    expect(dialog.message()).toContain("되돌릴 수 없습니다");
-    void dialog.accept();
-  });
   await remove.click();
+  await expect(question).toContainText(title);
+  await expect(question).toContainText("되돌릴 수 없습니다");
+  await question.getByRole("button", { name: "지우기" }).click();
   await expect(target).toHaveCount(0);
   await expect(page.getByRole("status").filter({ hasText: `삭제됨: ${title}` })).toBeVisible();
   // 성공 안내는 남은 시간 줄이 다 줄면 스스로 닫힌다

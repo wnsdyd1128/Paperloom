@@ -137,8 +137,8 @@ test("프로젝트: 만들고, 서재의 논문을 넣고, 카드를 만들어 �
   expect((await page.request.get(`/api/v1/papers/${mixed.paperId}`)).status()).toBe(200);
 
   // 8) 프로젝트 지우기: 묻고 지운 뒤 목록으로 간다. 논문과 카드는 남는다
-  page.once("dialog", (question) => void question.accept());
   await page.getByRole("button", { name: "프로젝트 지우기" }).click();
+  await page.getByRole("alertdialog", { name: "프로젝트를 지울까요?" }).getByRole("button", { name: "지우기" }).click();
   await expect(page).toHaveURL(/\/projects$/);
   await expect(page.locator(`li[data-project-id="${projectId}"]`)).toHaveCount(0);
   expect((await page.request.get(`/api/v1/projects/${projectId}`)).status()).toBe(404);
