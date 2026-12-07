@@ -25,7 +25,7 @@ AI 기능은 이 PC에 로그인한 Claude Code(claude.ai 구독)로 실행하�
 - **원문 옆 쪽 번역**: 원문 레이아웃을 그대로 둔 채 번역하고 원문과 번역을 문장 단위로 짝지어 강조합니다.
 - **프로젝트로 비교**: 여러 논문을 묶어 목표·기법·결과·한계를 카드로 나란히 보고, 카드를 바탕으로 여러 논문을 함께 묻습니다.
 - **로컬 우선**: 서버는 `127.0.0.1`에서만 열리고 데이터는 이 PC에 남습니다.
-- **Claude Code만 준비**: Windows 압축본에 Python·모델이 모두 들어 있어 풀고 `Paperloom.cmd`를 누르면 됩니다.
+- **Claude Code만 준비**: Windows·리눅스·macOS 압축본에 Python·모델이 모두 들어 있어 풀고 실행 파일(`Paperloom.cmd` 등)을 누르면 됩니다.
 
 ## 목차
 
@@ -70,43 +70,66 @@ AI 기능은 이 PC에 로그인한 Claude Code(claude.ai 구독)로 실행하�
                      claude CLI (구독 로그인) ──► Anthropic
 ```
 
-- 서버는 PDF를 보관하고 글자 층이 있는 PDF는 본문을 추출해 검색·근거·번역에 씁니다. 본문을 추출할 때 문서 레이아웃 모델(PP-DocLayout_plus-L)로 쪽의 표·알고리즘·수식·그림·머리글을 찾아 번역에서 뺍니다. 글꼴 정보로 읽지 못한 글자가 든 글줄은 글줄 인식(OCR) 모델(PP-OCRv6_small_rec)로 읽어 채웁니다. 두 모델은 이 PC에서 돕니다. Windows 압축본은 CPU로, Docker의 GPU 이미지는 NVIDIA GPU로 돌립니다.
-- 브리지는 이 PC에서 `claude` CLI를 실행합니다. Windows 압축본의 `Paperloom.cmd`는 서버와 브리지를 한 번에 켭니다. 서버를 Docker로 띄우면 컨테이너 안에서는 Claude Code 로그인을 쓸 수 없어서 브리지를 따로 켭니다. 브리지가 꺼져 있어도 읽기·검색·하이라이트·주석은 그대로 됩니다.
+- 서버는 PDF를 보관하고 글자 층이 있는 PDF는 본문을 추출해 검색·근거·번역에 씁니다. 본문을 추출할 때 문서 레이아웃 모델(PP-DocLayout_plus-L)로 쪽의 표·알고리즘·수식·그림·머리글을 찾아 번역에서 뺍니다. 글꼴 정보로 읽지 못한 글자가 든 글줄은 글줄 인식(OCR) 모델(PP-OCRv6_small_rec)로 읽어 채웁니다. 두 모델은 이 PC에서 돕니다. 압축본은 CPU로, Docker의 GPU 이미지는 NVIDIA GPU로 돌립니다.
+- 브리지는 이 PC에서 `claude` CLI를 실행합니다. 압축본의 실행 파일(`Paperloom.cmd`·`Paperloom.sh`·`Paperloom.command`)은 서버와 브리지를 한 번에 켭니다. 서버를 Docker로 띄우면 컨테이너 안에서는 Claude Code 로그인을 쓸 수 없어서 브리지를 따로 켭니다. 브리지가 꺼져 있어도 읽기·검색·하이라이트·주석은 그대로 됩니다.
 
 ## 요구 사항
 
-- Windows 10/11 64비트
+- Windows 10/11 64비트, 리눅스 x64·arm64(glibc 2.28 이상: Ubuntu 20.04, Debian 10, RHEL 8 이후), macOS 14 이상(Apple Silicon)
 - [Claude Code](https://code.claude.com/docs/ko/setup)와 claude.ai 구독 계정 로그인 (API 키 로그인은 브리지가 거부합니다)
 - 브라우저: Microsoft Edge 또는 Chrome (Edge에서 시험)
 
-Python·Docker는 깔지 않아도 됩니다. Windows 압축본에 Paperloom이 쓰는 Python·라이브러리·모델이 모두 들어 있습니다. 리눅스·macOS에서 쓰거나 NVIDIA GPU로 모델을 돌리려면 [Docker로 실행](#docker로-실행)합니다.
+Python·Docker는 깔지 않아도 됩니다. 압축본에 Paperloom이 쓰는 Python·라이브러리·모델이 모두 들어 있습니다. NVIDIA GPU로 모델을 돌리거나 Intel Mac에서 쓰려면 [Docker로 실행](#docker로-실행)합니다.
 
 ## 빠른 시작
 
 ### 1. Claude Code 설치·로그인
 
-PowerShell에서 Claude Code를 설치하고([설치 안내](https://code.claude.com/docs/ko/setup)), 새 터미널에서 `claude`를 실행해 claude.ai 구독 계정으로 로그인합니다. 이미 쓰고 있으면 넘어갑니다.
+Claude Code를 설치하고([설치 안내](https://code.claude.com/docs/ko/setup)), 새 터미널에서 `claude`를 실행해 claude.ai 구독 계정으로 로그인합니다. 이미 쓰고 있으면 넘어갑니다.
+
+Windows(PowerShell):
 
 ```powershell
 irm https://claude.ai/install.ps1 | iex
 ```
 
+리눅스·macOS:
+
+```bash
+curl -fsSL https://claude.ai/install.sh | bash
+```
+
 ### 2. Paperloom 받기
 
-[Paperloom-windows-x64.zip](https://github.com/wnsdyd1128/Paperloom/releases/latest/download/Paperloom-windows-x64.zip)을 받아 원하는 곳에 압축을 풉니다.
+내 PC에 맞는 압축본을 받아 원하는 곳에 풉니다.
+
+| PC | 압축본 |
+|---|---|
+| Windows | [Paperloom-windows-x64.zip](https://github.com/wnsdyd1128/Paperloom/releases/latest/download/Paperloom-windows-x64.zip) |
+| 리눅스 (x64) | [Paperloom-linux-x64.tar.gz](https://github.com/wnsdyd1128/Paperloom/releases/latest/download/Paperloom-linux-x64.tar.gz) |
+| 리눅스 (arm64) | [Paperloom-linux-arm64.tar.gz](https://github.com/wnsdyd1128/Paperloom/releases/latest/download/Paperloom-linux-arm64.tar.gz) |
+| macOS (Apple Silicon) | [Paperloom-macos-arm64.tar.gz](https://github.com/wnsdyd1128/Paperloom/releases/latest/download/Paperloom-macos-arm64.tar.gz) |
+
+리눅스·macOS는 터미널에서 받으면서 풀 수도 있습니다. 지금 폴더에 `Paperloom` 폴더가 생깁니다(파일 이름은 위 표에서 고릅니다).
+
+```bash
+curl -fsSL https://github.com/wnsdyd1128/Paperloom/releases/latest/download/Paperloom-macos-arm64.tar.gz | tar xz
+```
 
 ### 3. 실행
 
-`Paperloom` 폴더의 `Paperloom.cmd`를 두 번 누릅니다. 서버와 Claude Code 브리지가 함께 켜지고 브라우저에서 <http://127.0.0.1:8000>이 열립니다.
+`Paperloom` 폴더의 실행 파일을 켭니다. 서버와 Claude Code 브리지가 함께 켜지고 브라우저에서 <http://127.0.0.1:8000>이 열립니다.
 
-- 처음 실행할 때 Windows가 경고 창을 띄우면 `추가 정보` → `실행`을 누릅니다. 인터넷에서 받은 서명 없는 파일이라 뜹니다.
+- **Windows**: `Paperloom.cmd`를 두 번 누릅니다. 처음 실행할 때 Windows가 경고 창을 띄우면 `추가 정보` → `실행`을 누릅니다. 인터넷에서 받은 서명 없는 파일이라 뜹니다.
+- **리눅스**: 터미널에서 `./Paperloom/Paperloom.sh`를 실행합니다.
+- **macOS**: Finder에서 `Paperloom.command`를 두 번 누르거나 터미널에서 `./Paperloom/Paperloom.command`를 실행합니다. 압축본은 서명하지 않았으므로 브라우저로 받았다면 macOS가 실행을 막을 수 있습니다. 그때는 터미널에서 `xattr -dr com.apple.quarantine Paperloom`을 한 번 실행하거나, 위의 `curl` 명령으로 다시 받습니다(터미널로 받은 파일은 막지 않습니다).
 - 켜진 창에 Claude Code가 준비됐는지 나옵니다. 화면 오른쪽 위 `Claude Code (이 PC)` 표시에 `꺼짐`이 없으면 AI 기능을 쓸 수 있습니다.
-- 창을 닫으면 Paperloom이 꺼집니다. 켜져 있을 때 `Paperloom.cmd`를 다시 누르면 브라우저만 엽니다.
-- 서재(논문·주석·대화)는 압축본 폴더가 아니라 `%USERPROFILE%\.paperloom\data`에 저장됩니다.
+- 창을 닫거나 `Ctrl`+`C`를 누르면 Paperloom이 꺼집니다. 켜져 있을 때 실행 파일을 다시 켜면 브라우저만 엽니다.
+- 서재(논문·주석·대화)는 압축본 폴더가 아니라 사용자 폴더의 `.paperloom/data`(Windows는 `%USERPROFILE%\.paperloom\data`)에 저장됩니다.
 
 ## Docker로 실행
 
-리눅스·macOS에서 쓰거나 NVIDIA GPU로 모델을 돌리려면 서버를 Docker로 띄웁니다. [Docker Desktop](https://www.docker.com/products/docker-desktop/)과 Claude Code(구독 로그인)가 필요하고, 리눅스·macOS는 브리지용 Python 3.13도 필요합니다.
+NVIDIA GPU로 모델을 돌리거나 Intel Mac에서 쓰려면 서버를 Docker로 띄웁니다. [Docker Desktop](https://www.docker.com/products/docker-desktop/)과 Claude Code(구독 로그인)가 필요하고, 브리지는 압축본으로 켭니다(압축본이 없는 Intel Mac은 브리지용 Python 3.13이 필요합니다).
 
 ### 서버
 
@@ -147,9 +170,9 @@ docker run -d --name paperloom --restart unless-stopped -p 127.0.0.1:8000:8000 -
 
 ### 브리지
 
-Windows는 압축본의 `Paperloom.cmd`를 누르면 됩니다. 떠 있는 Docker 서버를 그대로 쓰고 브리지만 켭니다.
+[압축본](#2-paperloom-받기)의 실행 파일(`Paperloom.cmd`·`Paperloom.sh`·`Paperloom.command`)을 켜면 됩니다. 떠 있는 Docker 서버를 그대로 쓰고 브리지만 켭니다.
 
-리눅스·macOS는 저장소 폴더에서 브리지를 설치하고(처음 한 번), AI 기능을 쓰는 동안 켜 둡니다.
+압축본이 없는 Intel Mac은 저장소 폴더에서 브리지를 설치하고(처음 한 번), AI 기능을 쓰는 동안 켜 둡니다.
 
 ```bash
 python3.13 -m venv backend/.venv
@@ -256,14 +279,14 @@ Reader 머리의 내려받기 단추(`PDF로 내보내기`)를 눌러 넣을 것
 
 ## 데이터와 개인정보
 
-- **저장 위치**: Windows 압축본은 `%USERPROFILE%\.paperloom\data`, Docker는 볼륨 `paperloom_paperloom-data`. `docker compose ... down -v`는 이 볼륨까지 지우므로 서재가 사라집니다. 대화의 Claude Code 세션은 `%USERPROFILE%\.paperloom\claude-chat`에 남습니다.
+- **저장 위치**: 압축본은 사용자 폴더의 `.paperloom/data`(Windows는 `%USERPROFILE%\.paperloom\data`), Docker는 볼륨 `paperloom_paperloom-data`. `docker compose ... down -v`는 이 볼륨까지 지우므로 서재가 사라집니다. 대화의 Claude Code 세션은 `%USERPROFILE%\.paperloom\claude-chat`에 남습니다.
 - **접속 범위**: 서버와 브리지는 `127.0.0.1`에만 열려 같은 PC에서만 접속할 수 있습니다.
 - **Anthropic으로 가는 것**: 질문과 그 근거(고른 글·앞뒤 문단, 범위에 따른 논문 본문, 고른 영역 이미지, 질문에 적은 번호의 원본 그림, 프로젝트 대화의 지침·카드와 원문을 붙인 논문의 본문), 번역할 쪽의 문단, 카드를 만들 논문의 본문. claude.ai 구독 사용량으로 처리되며 그 밖의 외부 서비스는 부르지 않습니다. 다만 관련 연구를 찾는 스킬(`/review-paper`·`/explore-literature`)을 쓰면 Claude Code가 웹 검색을 하고 학술 사이트(arXiv·OpenReview·ACL Anthology·DBLP·OpenAlex·Semantic Scholar·Crossref)를 읽으므로, 검색어로 논문 제목이나 주제가 나갈 수 있습니다. 문서 레이아웃 모델과 글줄 인식 모델은 압축본·이미지를 만들 때 Hugging Face에서 받아 넣습니다(논문은 보내지 않습니다).
 - **API 키**: 쓰지 않습니다. 환경 변수에 API 키가 있어도 브리지가 Claude Code에 넘기지 않습니다.
 
 ## 업데이트
 
-Windows 압축본은 Paperloom 창을 닫고, 새 [Paperloom-windows-x64.zip](https://github.com/wnsdyd1128/Paperloom/releases/latest/download/Paperloom-windows-x64.zip)을 풀어 예전 `Paperloom` 폴더와 바꿉니다. 서재는 폴더 밖에 있어 그대로 남습니다.
+압축본은 Paperloom 창을 닫고, 새 [압축본](#2-paperloom-받기)을 풀어 예전 `Paperloom` 폴더와 바꿉니다. 서재는 폴더 밖에 있어 그대로 남습니다.
 
 Docker는 저장소 폴더에서 다시 띄웁니다.
 
@@ -282,26 +305,37 @@ powershell -ExecutionPolicy Bypass -File ops\start.ps1
 
 ### Docker에서 압축본으로 옮기기
 
-Docker로 쓰던 서재는 압축본을 처음 켜기 전에 옮깁니다. Docker 서버를 끄고(`-v`는 붙이지 않습니다. 볼륨이 지워집니다) 볼륨을 `%USERPROFILE%\.paperloom\data`로 복사합니다.
+Docker로 쓰던 서재는 압축본을 처음 켜기 전에 옮깁니다. Docker 서버를 끄고(`-v`는 붙이지 않습니다. 볼륨이 지워집니다) 볼륨을 사용자 폴더의 `.paperloom/data`로 복사합니다.
+
+Windows(PowerShell):
 
 ```powershell
 docker compose -f ops/compose/compose.yaml down
 docker run --rm -v paperloom_paperloom-data:/from -v "${HOME}\.paperloom:/to" alpine sh -c 'test -e /to/data && echo .paperloom/data already exists && exit 1; cp -R /from /to/data'
 ```
 
+리눅스·macOS(복사한 파일을 내 사용자 것으로 돌려놓습니다):
+
+```bash
+docker compose -f ops/compose/compose.yaml down
+mkdir -p ~/.paperloom
+docker run --rm -v paperloom_paperloom-data:/from -v "$HOME/.paperloom:/to" alpine sh -c "test -e /to/data && echo .paperloom/data already exists && exit 1; cp -R /from /to/data && chown -R $(id -u):$(id -g) /to/data"
+```
+
 - 릴리스 이미지로 띄웠다면 첫 줄 대신 `docker rm -f paperloom`으로 끕니다.
-- 압축본을 이미 켜서 `%USERPROFILE%\.paperloom\data`가 있으면 복사하지 않습니다. 그 서재에 넣은 논문이 없다면 압축본을 끄고 그 폴더를 지운 뒤 다시 복사합니다.
+- 압축본을 이미 켜서 `.paperloom/data`가 있으면 복사하지 않습니다. 그 서재에 넣은 논문이 없다면 압축본을 끄고 그 폴더를 지운 뒤 다시 복사합니다.
 - 옮긴 뒤 Docker 볼륨은 그대로 남습니다. 압축본에서 서재를 확인한 다음 필요 없으면 `docker volume rm paperloom_paperloom-data`로 지웁니다.
 
 ## 문제 해결
 
 | 증상 | 해결 |
 |---|---|
-| `Claude Code 브리지가 꺼져 있습니다` | `Paperloom.cmd`를 다시 누르거나(Docker는 [브리지를 실행](#브리지)) `다시 확인` |
+| `Claude Code 브리지가 꺼져 있습니다` | 압축본의 실행 파일을 다시 켜거나(Docker는 [브리지를 실행](#브리지)) `다시 확인` |
 | `Claude Code CLI(claude)를 찾지 못했습니다` | [Claude Code를 설치](#1-claude-code-설치로그인)한 뒤 Paperloom 창을 닫고 다시 켭니다 |
 | `Claude Code에 로그인하지 않았습니다` | 터미널에서 `claude`를 실행해 구독 계정으로 로그인. 1분 안에 Paperloom이 알아챕니다 |
-| `Paperloom.cmd` 창에 `8000번 포트를 열지 못했습니다` | 다른 프로그램이 그 포트를 씁니다. 그 프로그램을 끄거나 압축본의 `config\paperloom.yaml`에서 `port`를 바꿉니다(Docker로 띄운 Paperloom 서버는 끄지 않아도 그대로 씁니다) |
-| 압축을 풀 때 경로가 너무 길다는 오류 | `C:\Paperloom`처럼 짧은 경로에 풉니다 |
+| Paperloom 창에 `8000번 포트를 열지 못했습니다` | 다른 프로그램이 그 포트를 씁니다. 그 프로그램을 끄거나 압축본의 `config/paperloom.yaml`에서 `port`를 바꿉니다(Docker로 띄운 Paperloom 서버는 끄지 않아도 그대로 씁니다) |
+| (Windows) 압축을 풀 때 경로가 너무 길다는 오류 | `C:\Paperloom`처럼 짧은 경로에 풉니다 |
+| (macOS) `Paperloom.command`나 `python3.13`을 열 수 없다는 창 | 서명하지 않은 압축본을 브라우저로 받으면 뜹니다. 터미널에서 `xattr -dr com.apple.quarantine Paperloom` |
 | 본문 추출이 `검색 불가 · 글자 층 없음(스캔·이미지)` | 스캔 PDF는 글자를 읽지 못해 검색·근거·번역을 쓸 수 없습니다 |
 | 화면이 예전 모습 그대로 | 다시 빌드하기 전에 열어 둔 탭을 새로고침 |
 | 8000번 포트를 이미 쓰는 중 | `ops/compose/compose.yaml`의 포트를 바꾸고 브리지에는 `PAPERLOOM_URL` 환경 변수로 새 주소를 알려 줍니다 |
@@ -328,14 +362,14 @@ cd apps\web; npm ci
 | 웹 시험 | `apps\web`에서 `npm run typecheck`, `npx vitest run` | |
 | 브라우저 시험 | `apps\web`에서 `npx playwright test` | 8791·8794 포트에 서버와 가짜 Claude CLI를 띄움(구독 사용량 없음) |
 | API 문서 | 서버를 켜고 <http://127.0.0.1:8000/docs> | Swagger 화면, 명세는 `/openapi.json`. 화면 파일이 웹 빌드에 있어 `npm run build` 뒤 서버에서 열림. **Try it out은 실제 서재를 바꿈**. 서버 없이 읽는 사본은 <https://wnsdyd1128.github.io/Paperloom/api/> |
-| Windows 압축본 만들기 | `apps\web`에서 `npm run build` 뒤 `backend\.venv\Scripts\python.exe ops\bundle\build.py` | `dist\Paperloom-windows-x64.zip`. Visual Studio(MSVC 런타임을 넣는다)가 있어야 함. 시험은 `dist\Paperloom\python\python.exe ops\bundle\smoke.py` |
+| 압축본 만들기 | `apps\web`에서 `npm run build` 뒤 `backend\.venv\Scripts\python.exe ops\bundle\build.py`(리눅스·macOS는 `backend/.venv/bin/python ops/bundle/build.py`) | 이 PC의 OS용 `dist\Paperloom-<대상>.zip`·`.tar.gz`. Windows는 Visual Studio(MSVC 런타임을 넣는다)가 있어야 함. 시험은 `dist\Paperloom\python\python.exe ops\bundle\smoke.py`(리눅스·macOS는 `dist/Paperloom/python/bin/python3 ops/bundle/smoke.py`) |
 
 ```text
 backend/src/paperloom/          서버: 문서·본문 추출, 원문 위치, 주석, 문맥, 답변, 대화, 번역, 프로젝트·카드, 설정
 backend/src/paperloom/integrations/claude_code/   Claude Code 브리지
 apps/web/                       웹앱 (React, PDF.js)
 tests/                          단위·통합·계약 시험, 합성 PDF fixture, 가짜 Claude CLI
-ops/                            Docker Compose, Windows 압축본(ops/bundle), 실행 설정
+ops/                            Docker Compose, 압축본(ops/bundle), 실행 설정
 ```
 
 직접 띄운 서버도 GPU를 쓰려면 CUDA 13과 그 판의 cuDNN 9를 설치하고 `onnxruntime` 대신 `onnxruntime-gpu`를 깝니다(`backend\.venv\Scripts\python.exe -m pip uninstall -y onnxruntime` 뒤 `requirements-gpu.lock`의 `onnxruntime-gpu` 판). `requirements-gpu.lock`은 리눅스 GPU 이미지용입니다(만든 방법은 파일 머리에 있습니다).
@@ -344,7 +378,7 @@ ops/                            Docker Compose, Windows 압축본(ops/bundle), �
 
 `swagger-ui-dist`에 딸려 오는 `@scarf/scarf`는 `npm` 설치 때 통계를 보내는 패키지입니다. `apps/web/package.json`의 `scarfSettings`로 꺼 두었습니다.
 
-푸시와 PR마다 [GitHub Actions](https://github.com/wnsdyd1128/Paperloom/actions)가 백엔드·웹 시험, Docker 이미지 빌드, Windows 압축본 빌드와 시험, Windows에서 Edge로 브라우저 시험을 돌립니다. `v*` 태그를 올리면 같은 검사를 거쳐 이미지를 `ghcr.io/wnsdyd1128/paperloom`에 올리고 Windows 압축본을 붙인 GitHub Release를 만듭니다.
+푸시와 PR마다 [GitHub Actions](https://github.com/wnsdyd1128/Paperloom/actions)가 백엔드·웹 시험, Docker 이미지 빌드, 압축본(Windows·리눅스 x64·arm64·macOS) 빌드와 시험, Windows에서 Edge로 브라우저 시험을 돌립니다. `v*` 태그를 올리면 같은 검사를 거쳐 이미지를 `ghcr.io/wnsdyd1128/paperloom`에 올리고 압축본을 붙인 GitHub Release를 만듭니다.
 
 ## 기여
 
@@ -357,7 +391,7 @@ ops/                            Docker Compose, Windows 압축본(ops/bundle), �
 - [Swagger UI](https://github.com/swagger-api/swagger-ui): Apache License 2.0 (웹 빌드의 `swagger/LICENSE`, `swagger/NOTICE`)
 - [PP-DocLayout_plus-L](https://huggingface.co/PaddlePaddle/PP-DocLayout_plus-L_onnx) (PaddlePaddle): Apache License 2.0. 저장소에는 넣지 않고 이미지·압축본을 만들 때 받습니다
 - [PP-OCRv6_small_rec](https://huggingface.co/PaddlePaddle/PP-OCRv6_small_rec_onnx) (PaddlePaddle): Apache License 2.0. 저장소에는 넣지 않고 이미지·압축본을 만들 때 받습니다
-- Windows 압축본에 함께 넣는 Python(Python Software Foundation License)·Microsoft Visual C++ 런타임과 그 밖의 라이선스는 압축본의 `THIRD-PARTY.txt`에 적었습니다
+- 압축본에 함께 넣는 Python(Python Software Foundation License, 리눅스·macOS는 [python-build-standalone](https://github.com/astral-sh/python-build-standalone) 빌드)·Microsoft Visual C++ 런타임(Windows)과 그 밖의 라이선스는 압축본의 `THIRD-PARTY.txt`에 적었습니다
 
 ## 라이선스
 

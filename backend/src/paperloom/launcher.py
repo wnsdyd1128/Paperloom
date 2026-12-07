@@ -1,6 +1,7 @@
 """`python -m paperloom.launcher --config <설정>`: Paperloom 서버와 Claude Code 브리지를 한 번에 켜고 브라우저를 연다.
 
-Windows 압축본(ops/bundle)의 Paperloom.cmd가 부른다. 사용자가 서버와 브리지를 터미널 두 개에서 따로 켜지 않아도 된다.
+압축본(ops/bundle)의 Paperloom.cmd(Windows)·Paperloom.sh(리눅스)·Paperloom.command(macOS)가 부른다. 사용자가 서버와 브리지를
+터미널 두 개에서 따로 켜지 않아도 된다.
 - 서버와 브리지는 따로 켜던 그대로 각자의 포트(설정의 app.port와 app.claude_code_url)에서 연다(ADR 0003). 프로세스만 하나다.
 - 이미 떠 있는 쪽은 다시 띄우지 않는다(두 번 켰거나 서버를 Docker로 띄웠다). 둘 다 떠 있으면 브라우저만 연다.
 - 시작할 때 Claude Code가 준비됐는지 창에 알린다. 준비되지 않아도 켠다(읽기·검색·하이라이트·주석은 된다).

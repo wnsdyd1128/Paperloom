@@ -72,9 +72,22 @@ jobs:
           cache-to: type=gha,mode=max
 
   bundle:
-    name: Windows bundle (build · smoke)
-    # 압축본에 넣는 MSVC 런타임을 Visual Studio의 재배포 폴더에서 가져오고, 압축본의 Python으로 시험하므로 Windows 러너에서 만든다
-    runs-on: windows-latest
+    name: Bundle ${{ matrix.target }} (build · smoke)
+    # 대상마다 그 OS의 러너에서 만든다: 압축본의 Python으로 시험하고, Windows는 MSVC 런타임을 Visual Studio의 재배포 폴더에서
+    # 가져오며, 리눅스·macOS는 실행 권한과 심볼릭 링크를 tar.gz에 그대로 담는다(ops/bundle/build.py)
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - target: windows-x64
+            runner: windows-latest
+          - target: linux-x64
+            runner: ubuntu-latest
+          - target: linux-arm64
+            runner: ubuntu-24.04-arm
+          - target: macos-arm64
+            runner: macos-latest
+    runs-on: ${{ matrix.runner }}
     timeout-minutes: 30
     defaults:
       run:
@@ -100,21 +113,29 @@ jobs:
         run: |
           python -m pip install --require-hashes -r backend/requirements-dev.lock
           python -m pip install --no-deps -e backend
-      # Python(nuget.org)과 모델(Hugging Face)을 받아 둔다. 주소·sha256은 아래 파일에 있다
+      # Python(nuget.org·python-build-standalone)과 모델(Hugging Face)을 받아 둔다. 주소·sha256은 아래 파일에 있다
       - uses: actions/cache@v4
         with:
           path: dist/cache
-          key: bundle-downloads-${{ hashFiles('ops/bundle/build.py', 'backend/src/paperloom/documents/layout_model.py', 'backend/src/paperloom/documents/ocr_model.py') }}
+          key: bundle-downloads-${{ matrix.target }}-${{ hashFiles('ops/bundle/build.py', 'backend/src/paperloom/documents/layout_model.py', 'backend/src/paperloom/documents/ocr_model.py') }}
       - name: Build
         run: python ops/bundle/build.py
-      - name: Smoke test
+      - name: Smoke test (Windows)
+        if: matrix.target == 'windows-x64'
         run: ./dist/Paperloom/python/python.exe ops/bundle/smoke.py
+      # 사용자 PC처럼 Python이 깔리지 않은 컨테이너에서 압축본만으로 켠다. AlmaLinux 8은 압축본이 요구하는 가장 낮은 glibc(2.28)다
+      - name: Smoke test (Linux, Python 없는 glibc 2.28 컨테이너)
+        if: startsWith(matrix.target, 'linux-')
+        run: docker run --rm -v "$PWD:/repo:ro" -w /repo almalinux:8 dist/Paperloom/python/bin/python3 ops/bundle/smoke.py
+      - name: Smoke test (macOS)
+        if: matrix.target == 'macos-arm64'
+        run: ./dist/Paperloom/python/bin/python3 ops/bundle/smoke.py
       - uses: actions/upload-artifact@v4
         with:
-          name: windows-bundle
-          path: dist/Paperloom-windows-x64.zip
+          name: bundle-${{ matrix.target }}
+          path: dist/Paperloom-${{ matrix.target }}.*
           if-no-files-found: error
-          compression-level: 0 # 이미 zip이다
+          compression-level: 0 # 이미 zip·tar.gz다
 
   e2e:
     name: E2E (Playwright · Edge)
