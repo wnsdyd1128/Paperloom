@@ -1,9 +1,12 @@
 """서지 조회 worker (documents.bibliography, 2026-11-16 사용자 결정): 본문 추출이 끝났고 아직 묻지 않은 논문의 비어 있는 저자·연도를 채운다.
+2026-12-08(인용 내보내기)부터 출판 정보도 채운다. 출판 정보를 묻지 않은 논문(스키마 v23 전에 조회한 논문, 조회 전에 사용자가 고친
+논문)은 출판 정보만 묻는다.
 
 시작할 때와 본문 추출이 끝날 때마다(ParseService의 after_extract → notify) 묻는다. 네트워크를 기다리는 동안 추출을 막지 않게
 따로 스레드에서 돈다. 네트워크·서버 오류면 그 논문을 묻지 않은 채 두고 그 차례를 멈췄다가, RETRY_SECONDS 뒤나 다음 추출 뒤에
 다시 묻는다. 한 차례 안의 요청 사이는 PAUSE_SECONDS 쉰다(arXiv API의 요청 간격 안내가 3초다).
-사용자가 논문 정보를 고친 논문은 묻지 않고, 물은 뒤에도 사용자가 채운 값은 덮지 않는다(repository.fill_bibliography).
+조회 전에 사용자가 논문 정보를 고친 논문은 저자·연도를 묻지 않고, 출판 정보를 적었으면 그것도 묻지 않는다. 물은 뒤에도 사용자가
+채운 값은 덮지 않는다(repository.fill_bibliography).
 """
 
 import json
@@ -86,7 +89,14 @@ class BibliographyService:
                 if record is not None:
                     break
             with closing(connect(self._db_path)) as connection, connection:
-                documents.fill_bibliography(connection, paper["paper_id"], looked_up, record.authors if record else [], record.year if record else None)
+                documents.fill_bibliography(
+                    connection,
+                    paper["paper_id"],
+                    looked_up,
+                    record.authors if record else [],
+                    record.year if record else None,
+                    record.publication if record else {},
+                )
             log.info("논문 %s의 서지를 %s로 %s.", paper["paper_id"], looked_up, "채웠습니다" if record else "찾지 못했습니다")
             done += 1
         return done

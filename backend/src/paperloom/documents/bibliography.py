@@ -5,18 +5,22 @@ arXiv DOI(10.48550/arXiv.…)는 Crossref에 없으므로 arXiv에 묻는다. �
 arXiv 번호는 여백의 세로 표기(arXiv:1706.03762v7 [cs.CL] 2 Aug 2023)에 있다. 이 표기는 글자마다 문단이 되고(side_text) 읽는
 차례가 쪽 위에서 아래라, 아래에서 위로(돌린 방향에 따라 위에서 아래로) 이어 읽는다. 서재의 arXiv 논문 넷에서 맞았다.
 연도는 Crossref의 issued(처음 나온 해), arXiv의 published(첫 판을 올린 해)다.
+2026-12-08 사용자 결정(인용 내보내기)으로 출판 정보(documents.models.Publication: 유형·게재처·권·호·쪽·논문 번호·출판사·월·
+arXiv 번호)도 읽는다. 같은 응답에 들어 있어 더 묻지 않는다.
 """
 
+import html
 import json
 import re
 import urllib.error
 import urllib.parse
 import urllib.request
 import xml.etree.ElementTree as ElementTree
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 
 from paperloom import __version__
 from paperloom.documents.block_kinds import REFERENCE, SIDE_TEXT
+from paperloom.documents.models import ARXIV_PATTERN, MAX_NUMBER, MAX_PUBLISHER, MAX_VENUE
 
 _ARXIV = re.compile(r"arXiv:\s*(\d{4}\.\d{4,5}|[a-z][a-z.-]*/\d{7})(?:v\d+)?", re.IGNORECASE)
 _ARXIV_DOI = re.compile(r"^10\.48550/arxiv\.(.+)$", re.IGNORECASE)
@@ -27,10 +31,26 @@ TIMEOUT_SECONDS = 15
 MAX_BYTES = 10_000_000  # Crossref 응답은 참고문헌 목록까지 담아 수백 KB가 되기도 한다
 
 
+_ARXIV_ABS = re.compile(r"/abs/(.+?)(?:v\d+)?$")
+_MARKUP = re.compile(r"<[^>]+>")  # Crossref 글에 든 JATS·HTML 태그(<i>, <sub> 등)
+# Crossref 유형 → Publication.type. 목록에 없는 유형(책·학위논문·데이터 등)은 misc다.
+_CROSSREF_TYPES = {
+    "journal-article": "article",
+    "proceedings-article": "inproceedings",
+    "posted-content": "preprint",
+    "book-chapter": "chapter",
+    "book-section": "chapter",
+    "book-part": "chapter",
+    "report": "report",
+    "report-component": "report",
+}
+
+
 @dataclass(frozen=True)
 class Record:
     authors: list[str]
     year: int | None
+    publication: dict = field(default_factory=dict)  # Publication의 값 가운데 아는 것만
 
 
 def find_arxiv_id(blocks: list[dict]) -> str | None:
@@ -60,16 +80,36 @@ def identifiers(doi: str | None, blocks: list[dict]) -> list[tuple[str, str]]:
 
 
 def crossref_record(body: dict) -> Record:
-    """Crossref works 응답의 저자와 처음 나온 해"""
+    """Crossref works 응답의 저자, 처음 나온 해, 출판 정보. 월은 해와 같은 날짜에서 읽는다."""
     message = body.get("message") or {}
     authors = [_crossref_name(author) for author in message.get("author") or []]
-    year = None
+    year = month = None
     for key in ("issued", "published", "published-print", "published-online", "created"):
         parts = (message.get(key) or {}).get("date-parts") or []
         if parts and parts[0] and isinstance(parts[0][0], int):
             year = parts[0][0]
+            month = parts[0][1] if len(parts[0]) > 1 and isinstance(parts[0][1], int) and 1 <= parts[0][1] <= 12 else None
             break
-    return _record(authors, year)
+    kind = message.get("type")
+    publication = {
+        "type": _CROSSREF_TYPES.get(kind, "misc") if isinstance(kind, str) and kind else None,
+        "venue": _text((message.get("container-title") or [None])[0], MAX_VENUE),
+        "volume": _text(message.get("volume"), MAX_NUMBER),
+        "issue": _text(message.get("issue"), MAX_NUMBER),
+        "pages": _text(message.get("page"), MAX_NUMBER),
+        "article_number": _text(message.get("article-number"), MAX_NUMBER),
+        "publisher": _text(message.get("publisher"), MAX_PUBLISHER),
+        "month": month,
+    }
+    return _record(authors, year, publication)
+
+
+def _text(value: object, limit: int) -> str | None:
+    """Crossref 글: 태그와 HTML 개체를 풀고 빈칸을 하나로 모아 limit 글자로 자른다. 글이 아니거나 비었으면 None."""
+    if not isinstance(value, str | int):
+        return None
+    text = " ".join(html.unescape(_MARKUP.sub("", str(value))).split())[:limit].strip()
+    return text or None
 
 
 def _crossref_name(author: dict) -> str:
@@ -79,19 +119,28 @@ def _crossref_name(author: dict) -> str:
 
 
 def arxiv_record(text: str) -> Record | None:
-    """arXiv API(Atom) 응답의 저자와 첫 판을 올린 해. 그런 번호가 없으면 None."""
+    """arXiv API(Atom) 응답의 저자, 첫 판을 올린 해, 프리프린트 번호(판 번호 없이). 그런 번호가 없으면 None."""
     entry = ElementTree.fromstring(text).find(f"{_ATOM}entry")
-    if entry is None or "/api/errors" in (entry.findtext(f"{_ATOM}id") or ""):
+    if entry is None:
+        return None
+    entry_id = entry.findtext(f"{_ATOM}id") or ""
+    if "/api/errors" in entry_id:
         return None
     authors = [author.findtext(f"{_ATOM}name") or "" for author in entry.findall(f"{_ATOM}author")]
     published = (entry.findtext(f"{_ATOM}published") or "")[:4]
-    record = _record(authors, int(published) if published.isdigit() else None)
+    # 저장한 출판 정보는 읽을 때 다시 검사하므로(Publication) 꼴이 맞는 번호만 둔다
+    number = match.group(1) if (match := _ARXIV_ABS.search(entry_id)) and re.match(ARXIV_PATTERN, match.group(1)) else None
+    record = _record(authors, int(published) if published.isdigit() else None, {"type": "preprint", "arxiv": number})
     return record if record.authors or record.year else None
 
 
-def _record(authors: list[str], year: int | None) -> Record:
+def _record(authors: list[str], year: int | None, publication: dict | None = None) -> Record:
     names = [" ".join(name.split())[:MAX_NAME] for name in authors]
-    return Record([name for name in names if name][:MAX_AUTHORS], year if year is not None and 1000 <= year <= 2100 else None)
+    return Record(
+        [name for name in names if name][:MAX_AUTHORS],
+        year if year is not None and 1000 <= year <= 2100 else None,
+        {key: value for key, value in (publication or {}).items() if value is not None},
+    )
 
 
 def fetch(kind: str, value: str) -> Record | None:

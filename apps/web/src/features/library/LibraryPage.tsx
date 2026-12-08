@@ -1,5 +1,6 @@
 /**
- * 서재 표 (U6, 시안 Library): 고르기 · 제목 · 본문 추출 · 주석 · 대화 · 태그 · 마지막 열람 · 삭제. 최근에 연 논문이 먼저다(서버 차례).
+ * 서재 표 (U6, 시안 Library): 고르기 · 제목 · 본문 추출 · 주석 · 대화 · 태그 · 마지막 열람 · 인용·삭제. 최근에 연 논문이 먼저다(서버 차례).
+ * 줄 끝의 인용 단추는 그 논문의 IEEE·ACM·BibTeX 인용을 복사하거나 내려받는다(2026-12-08 사용자 결정).
  * 제목 칸에는 첫 쪽 썸네일과 저자·연도·쪽 수 한 줄을 함께 두어 논문을 알아보게 한다(2026-11-25 사용자 결정).
  * 고른 논문은 머리의 "Wiki로 내보내기"로 한 번에 내보낸다(20편까지, 각 논문의 지금 판본).
  * 삭제(2026-10-05 사용자 요청)는 한 편씩, 확인 창에서 함께 지워지는 기록을 알린 뒤 바로 완전히 지운다.
@@ -13,6 +14,7 @@ import { type ReactNode, useEffect, useRef, useState } from "react";
 import { confirmAction, type ConfirmOptions } from "../../shared/ConfirmDialog";
 import { Icon } from "../../shared/Icon";
 import { formatTime, relativeTime } from "../../shared/time";
+import { CitationMenu } from "../citation/CitationMenu";
 import { MAX_PAPERS } from "../export/draft";
 import type { SnippetPart } from "../search/api";
 import { firstPageThumbnailUrl, type Paper, type SourceVersion } from "./api";
@@ -377,15 +379,18 @@ function PaperRow({ paper, title, author, filter, known, chosen, onChoose, onOpe
         )}
       </td>
       <td className="row-actions">
-        <button
-          type="button"
-          className="btn btn-icon paper-delete"
-          aria-label={`${paper.title} 삭제`}
-          title="논문 삭제"
-          onClick={() => void confirmAction(deleteQuestion(paper)).then((ok) => ok && onDelete(paper))}
-        >
-          <Icon name="trash" size={14} />
-        </button>
+        <div className="row-buttons">
+          <CitationMenu paper={paper} place="row" />
+          <button
+            type="button"
+            className="btn btn-icon paper-delete"
+            aria-label={`${paper.title} 삭제`}
+            title="논문 삭제"
+            onClick={() => void confirmAction(deleteQuestion(paper)).then((ok) => ok && onDelete(paper))}
+          >
+            <Icon name="trash" size={14} />
+          </button>
+        </div>
       </td>
     </tr>
   );

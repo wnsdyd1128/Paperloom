@@ -16,12 +16,32 @@ export type SourceVersion = Readonly<{
   created_at: string;
 }>;
 
+/** 출판 정보의 유형: 학술지, 학회, 프리프린트, 책의 장, 기술 보고서, 그 밖 */
+export type PublicationType = "article" | "inproceedings" | "preprint" | "chapter" | "report" | "misc";
+
+/**
+ * 출판 정보 (documents.models.Publication, 2026-12-08 인용 내보내기). 서지 조회가 채우고 논문 정보에서 고친다. 모르는 값은 null.
+ * pages는 "36-44"나 "12", arxiv는 판 번호 없는 번호다.
+ */
+export type Publication = Readonly<{
+  type: PublicationType | null;
+  venue: string | null;
+  volume: string | null;
+  issue: string | null;
+  pages: string | null;
+  article_number: string | null;
+  publisher: string | null;
+  month: number | null;
+  arxiv: string | null;
+}>;
+
 export type Paper = Readonly<{
   paper_id: string;
   title: string;
   authors: readonly string[];
   year: number | null;
   doi: string | null;
+  publication: Publication;
   created_at: string;
   current_version: SourceVersion;
   /** 서재 표 (U6) */
@@ -107,8 +127,10 @@ export async function markOpened(paperId: string): Promise<void> {
   await fetch(`/api/v1/papers/${encodeURIComponent(paperId)}/opened`, { method: "POST" });
 }
 
-/** 논문 정보 창에서 고치는 값 (U4, 사용자 결정 D5). 네 값을 모두 보낸다. */
-export type PaperMetadata = Readonly<{ title: string; authors: readonly string[]; year: number | null; doi: string | null }>;
+/**
+ * 논문 정보 창에서 고치는 값 (U4, 사용자 결정 D5). 모두 보낸다. 출판 정보가 모두 비었는데 아직 서지 조회 전이면 조회가 채운다.
+ */
+export type PaperMetadata = Readonly<{ title: string; authors: readonly string[]; year: number | null; doi: string | null; publication: Publication }>;
 
 export async function updatePaperMetadata(paperId: string, metadata: PaperMetadata): Promise<Paper> {
   const response = await fetch(`/api/v1/papers/${encodeURIComponent(paperId)}/metadata`, {

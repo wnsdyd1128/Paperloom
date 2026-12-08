@@ -47,6 +47,7 @@ import { navigationKeyAction } from "./navigationKeys";
 import type { ReadingLine, TocEntry } from "./outline";
 import { PageTextStatus, usePageTexts } from "./PageTextStatus";
 import { FloatingDock, PanelTabs } from "./PanelDock";
+import { CitationMenu } from "../citation/CitationMenu";
 import { PaperInfoMenu } from "./PaperInfo";
 import { pdfPartCounts } from "./pdfExport";
 import { PdfExportMenu } from "./PdfExportMenu";
@@ -1087,6 +1088,7 @@ export function ReaderPage({ paper, version, anchorId, openSession, textFocus, a
         onOpenChat={() => (chatDetached ? void chatTab.show() : openPanel("chat"))}
         onSummary={() => chatTarget()?.({ kind: "summary", nonce: Date.now() })}
         onCopyLink={() => void copyLink()}
+        citation={<CitationMenu paper={paper} place="head" />}
         pdfExport={
           <PdfExportMenu
             versionId={versionId}

@@ -401,10 +401,17 @@ CREATE TABLE project_chat_titles (
 CREATE INDEX project_chat_titles_by_project ON project_chat_titles (project_id);
 """
 
+# 출판 정보 (2026-12-08 사용자 결정: 인용 내보내기는 IEEE·ACM·BibTeX, 서지 조회가 게재처·권·호·쪽 등도 받아 저장한다).
+# documents.models.Publication의 JSON이며 모르는 값은 뺀다. NULL이면 아직 묻지 않았다: 이미 조회한 논문도 한 번 더 묻되,
+# 저자·연도는 다시 채우지 않는다(documents.repository.fill_bibliography).
+_SCHEMA_V23 = """
+ALTER TABLE papers ADD COLUMN publication_json TEXT;
+"""
+
 MIGRATIONS = [
     _SCHEMA_V1, _SCHEMA_V2, _SCHEMA_V3, _SCHEMA_V4, _SCHEMA_V5, _SCHEMA_V6, _SCHEMA_V7, _SCHEMA_V8, _SCHEMA_V9, _SCHEMA_V10, _SCHEMA_V11,
     _SCHEMA_V12, _SCHEMA_V13, _SCHEMA_V14, _SCHEMA_V15, _SCHEMA_V16, _SCHEMA_V17, _SCHEMA_V18, _SCHEMA_V19, _SCHEMA_V20, _SCHEMA_V21,
-    _SCHEMA_V22,
+    _SCHEMA_V22, _SCHEMA_V23,
 ]
 
 

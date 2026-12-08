@@ -57,12 +57,49 @@ def test_crossref_record_reads_authors_and_the_first_year():
         "issued": {"date-parts": [[2022, 5, 6]]},
         "published-print": {"date-parts": [[2023, 1]]},
     }
-    assert crossref_record({"status": "ok", "message": message}) == Record(["Ada Lovelace", "Babbage", "Synthetic Consortium"], 2022)
+    assert crossref_record({"status": "ok", "message": message}) == Record(["Ada Lovelace", "Babbage", "Synthetic Consortium"], 2022, {"month": 5})
 
 
 def test_crossref_record_falls_back_to_another_date_and_drops_strange_years():
     assert crossref_record({"message": {"issued": {"date-parts": [[None]]}, "published-online": {"date-parts": [[2021]]}}}) == Record([], 2021)
     assert crossref_record({"message": {"issued": {"date-parts": [[20221]]}}}) == Record([], None)
+    assert crossref_record({"message": {"issued": {"date-parts": [[2021, 13]]}}}) == Record([], 2021)  # 이상한 달은 버린다
+
+
+def test_crossref_record_reads_the_publication_of_a_journal_article():
+    message = {
+        "type": "journal-article",
+        "container-title": ["Synthetic Transactions on <i>Embedded</i> Systems", "Second Title"],
+        "volume": "21",
+        "issue": " 2 ",
+        "page": "1-29",
+        "article-number": "12",
+        "publisher": "Synthetic &amp; Sons",
+        "issued": {"date-parts": [[2022, 3]]},
+    }
+    assert crossref_record({"message": message}).publication == {
+        "type": "article",
+        "venue": "Synthetic Transactions on Embedded Systems",
+        "volume": "21",
+        "issue": "2",
+        "pages": "1-29",
+        "article_number": "12",
+        "publisher": "Synthetic & Sons",
+        "month": 3,
+    }
+
+
+@pytest.mark.parametrize(
+    ("kind", "expected"),
+    [("proceedings-article", "inproceedings"), ("posted-content", "preprint"), ("book-chapter", "chapter"), ("report", "report"), ("dataset", "misc")],
+)
+def test_crossref_types_map_to_publication_types(kind, expected):
+    assert crossref_record({"message": {"type": kind}}).publication == {"type": expected}
+
+
+def test_crossref_publication_drops_empty_and_cuts_long_values():
+    message = {"type": "journal-article", "container-title": [], "volume": "", "page": None, "publisher": "P" * 400, "issue": {"odd": 1}}
+    assert crossref_record({"message": message}).publication == {"type": "article", "publisher": "P" * 300}
 
 
 ARXIV_FEED = """<?xml version="1.0" encoding="UTF-8"?>
@@ -78,8 +115,15 @@ ARXIV_FEED = """<?xml version="1.0" encoding="UTF-8"?>
 </feed>"""
 
 
-def test_arxiv_record_reads_authors_and_the_first_version_year():
-    assert arxiv_record(ARXIV_FEED) == Record(["Ada Lovelace", "Alan Turing"], 2024)
+def test_arxiv_record_reads_authors_the_first_version_year_and_the_number():
+    assert arxiv_record(ARXIV_FEED) == Record(["Ada Lovelace", "Alan Turing"], 2024, {"type": "preprint", "arxiv": "2401.01234"})
+
+
+def test_arxiv_record_keeps_an_old_style_number_and_drops_a_strange_one():
+    old = ARXIV_FEED.replace("2401.01234v2", "math.GT/0309136v1")
+    assert arxiv_record(old).publication == {"type": "preprint", "arxiv": "math.GT/0309136"}
+    strange = ARXIV_FEED.replace("http://arxiv.org/abs/2401.01234v2", "http://arxiv.org/abs/not a number")
+    assert arxiv_record(strange).publication == {"type": "preprint"}
 
 
 @pytest.mark.parametrize(
