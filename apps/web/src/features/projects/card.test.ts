@@ -12,6 +12,7 @@ function paper(id: string, status: VersionStatus = "INDEXED", title = `Paper ${i
     authors,
     year: null,
     doi: null,
+    publication: { type: null, venue: null, volume: null, issue: null, pages: null, article_number: null, publisher: null, month: null, arxiv: null },
     created_at: "2026-11-29T00:00:00Z",
     current_version: { version_id: `v-${id}`, sha256: "", size_bytes: 1, page_count: 1, status, status_reason: null, created_at: "" },
     tags: [],

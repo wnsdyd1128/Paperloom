@@ -1,12 +1,14 @@
 /**
- * 논문 정보 창 (U4, IMPL §10.8): 머리의 정보 단추로 연다. 제목·저자·연도·DOI·쪽·본문 추출 상태·파일을 보이고, 제목·저자·
+ * 논문 정보 창 (U4, IMPL §10.8): 머리의 정보 단추로 연다. 제목·저자·연도·DOI·출판 정보·쪽·본문 추출 상태·파일을 보이고, 제목·저자·
  * 연도·DOI를 고친다(2026-10-02 사용자 결정 D5: DOI는 본문 추출이 앞쪽에서 찾고, 나머지는 직접 적는다). 시안에는 단추만
  * 있어 모양은 가정이다. 바깥을 누르거나 Esc로 닫으며, 저장하지 않은 고침은 버린다.
+ * 출판 정보(유형·게재처·권·호·쪽·논문 번호·월·arXiv·출판사)는 서지 조회가 채우고 여기서 고친다(2026-12-08 인용 내보내기).
  */
 import { useEffect, useRef, useState } from "react";
 
 import { Icon } from "../../shared/Icon";
-import { type PageTexts, type Paper, updatePaperMetadata, type Version } from "../library/api";
+import { publicationSummary, PUBLICATION_TYPE_LABELS } from "../citation/labels";
+import { type PageTexts, type Paper, type PublicationType, updatePaperMetadata, type Version } from "../library/api";
 import { pageRanges } from "../threads/pageRanges";
 import { metadataForm, type MetadataForm, readMetadataForm } from "./paperMetadata";
 
@@ -72,6 +74,7 @@ export function PaperInfoMenu({ paper, version, texts, onSaved }: Props) {
   });
   const error = (name: keyof MetadataForm) => errors[name] && <span className="field-error">{errors[name]}</span>;
   const none = <span className="muted">없음</span>;
+  const publication = publicationSummary(paper.publication);
   return (
     <div className="info-menu" ref={ref}>
       <button
@@ -115,6 +118,73 @@ export function PaperInfoMenu({ paper, version, texts, onSaved }: Props) {
                 <input className="input" placeholder="10.1145/3487581" {...field("doi")} />
                 {error("doi")}
               </label>
+              <fieldset className="paper-info-publication">
+                <legend>
+                  출판 정보 <span className="muted">인용 내보내기에 씁니다</span>
+                </legend>
+                <label>
+                  유형
+                  <select className="input" {...field("type")}>
+                    <option value="">모름</option>
+                    {(Object.keys(PUBLICATION_TYPE_LABELS) as PublicationType[]).map((type) => (
+                      <option key={type} value={type}>
+                        {PUBLICATION_TYPE_LABELS[type]}
+                      </option>
+                    ))}
+                  </select>
+                </label>
+                <label>
+                  게재처 <span className="muted">학술지·학회 논문집·책</span>
+                  <input className="input" {...field("venue")} />
+                  {error("venue")}
+                </label>
+                <div className="paper-info-row">
+                  <label>
+                    권
+                    <input className="input" {...field("volume")} />
+                  </label>
+                  <label>
+                    호
+                    <input className="input" {...field("issue")} />
+                  </label>
+                  <label>
+                    쪽
+                    <input className="input" placeholder="36-44" {...field("pages")} />
+                  </label>
+                  <label>
+                    논문 번호
+                    <input className="input" {...field("article_number")} />
+                  </label>
+                </div>
+                {error("volume")}
+                {error("issue")}
+                {error("pages")}
+                {error("article_number")}
+                <div className="paper-info-row">
+                  <label>
+                    월
+                    <select className="input" {...field("month")}>
+                      <option value="">모름</option>
+                      {Array.from({ length: 12 }, (_, index) => (
+                        <option key={index} value={index + 1}>
+                          {index + 1}월
+                        </option>
+                      ))}
+                    </select>
+                  </label>
+                  <label className="is-wide">
+                    arXiv 번호
+                    <input className="input" placeholder="2401.01234" {...field("arxiv")} />
+                  </label>
+                </div>
+                {error("month")}
+                {error("arxiv")}
+                <label>
+                  출판사
+                  <input className="input" {...field("publisher")} />
+                  {error("publisher")}
+                </label>
+              </fieldset>
               {failed && <p className="status error">저장하지 못했습니다. 백엔드 연결을 확인하세요.</p>}
               <div className="paper-info-actions">
                 <button type="button" className="btn btn-plain" onClick={() => (setForm(null), setErrors({}))}>
@@ -143,6 +213,8 @@ export function PaperInfoMenu({ paper, version, texts, onSaved }: Props) {
                     none
                   )}
                 </dd>
+                <dt>출판</dt>
+                <dd>{publication || none}</dd>
                 <dt>쪽</dt>
                 <dd>{version.page_count}쪽</dd>
                 <dt>본문 추출</dt>

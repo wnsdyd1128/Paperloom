@@ -4,14 +4,14 @@ import json
 import sqlite3
 import uuid
 
-from paperloom.documents.models import PaperOut, SourceVersionOut, VersionOut
+from paperloom.documents.models import PaperOut, Publication, SourceVersionOut, VersionOut
 from paperloom.documents.titles import looks_like_filename
 
 # 단일 사용자 로컬 모드의 소유자. 인증 주체 연결은 W07에서 한다.
 LOCAL_OWNER_ID = "local"
 
 _SELECT_PAPER = """
-SELECT p.paper_id, p.title, p.authors_json, p.year, p.doi, p.created_at, p.last_opened_at,
+SELECT p.paper_id, p.title, p.authors_json, p.year, p.doi, p.publication_json, p.created_at, p.last_opened_at,
        (SELECT json_group_array(name) FROM (
            SELECT t.name FROM paper_tags AS pt JOIN tags AS t ON t.tag_id = pt.tag_id
            WHERE pt.paper_id = p.paper_id ORDER BY t.name)) AS tags_json,
@@ -85,16 +85,31 @@ def get_storage_ref(connection: sqlite3.Connection, version_id: str) -> str | No
 
 
 def update_metadata(
-    connection: sqlite3.Connection, paper_id: str, *, title: str, authors: list[str], year: int | None, doi: str | None
+    connection: sqlite3.Connection,
+    paper_id: str,
+    *,
+    title: str,
+    authors: list[str],
+    year: int | None,
+    doi: str | None,
+    publication: dict | None = None,
 ) -> bool:
     """사용자가 고친 논문 정보. 지운 DOI는 빈 글로 두어 본문 추출이 다시 채우지 않는다(fill_doi). 아직 서지 조회를 하지 않았으면
-    하지 않게 적어 둔다(지운 저자·연도도 다시 채우지 않는다). 논문이 없으면 False."""
+    하지 않게 적어 둔다(지운 저자·연도도 다시 채우지 않는다). 출판 정보는 None이면 그대로 두고, 아직 묻지 않았는데(NULL) 모두
+    비었으면 조회가 채우게 NULL로 둔다: 조회 전에 제목만 고쳐도 게재처 등은 채워진다. 논문이 없으면 False."""
+    stored = None if publication is None else _publication_json(publication)
     cursor = connection.execute(
-        "UPDATE papers SET title = ?, authors_json = ?, year = ?, doi = ?, metadata_lookup = COALESCE(metadata_lookup, 'edited')"
+        "UPDATE papers SET title = ?, authors_json = ?, year = ?, doi = ?, metadata_lookup = COALESCE(metadata_lookup, 'edited'),"
+        " publication_json = CASE WHEN ? IS NULL OR (? = '{}' AND publication_json IS NULL) THEN publication_json ELSE ? END"
         " WHERE paper_id = ? AND owner_id = ?",
-        (title, json.dumps(authors, ensure_ascii=False), year, doi or "", paper_id, LOCAL_OWNER_ID),
+        (title, json.dumps(authors, ensure_ascii=False), year, doi or "", stored, stored, stored, paper_id, LOCAL_OWNER_ID),
     )
     return cursor.rowcount == 1
+
+
+def _publication_json(publication: dict) -> str:
+    """출판 정보(Publication의 dict)에서 모르는 값을 뺀 JSON"""
+    return json.dumps({key: value for key, value in publication.items() if value is not None}, ensure_ascii=False)
 
 
 def set_tags(connection: sqlite3.Connection, paper_id: str, names: list[str], now: str) -> None:
@@ -218,21 +233,25 @@ def fix_title(connection: sqlite3.Connection, paper_id: str, title: str) -> None
 
 
 def papers_to_look_up(connection: sqlite3.Connection) -> list[sqlite3.Row]:
-    """서지 조회를 아직 하지 않았고 본문 추출이 끝난 논문의 paper_id, current_version_id, doi(먼저 올린 것부터).
-    추출 중이면 DOI·첫 쪽 문단이 아직 없으므로 추출이 끝난 뒤에 본다."""
+    """저자·연도나 출판 정보의 서지 조회를 아직 하지 않았고 본문 추출이 끝난 논문의 paper_id, current_version_id, doi(먼저 올린
+    것부터). 추출 중이면 DOI·첫 쪽 문단이 아직 없으므로 추출이 끝난 뒤에 본다."""
     return connection.execute(
         "SELECT p.paper_id, p.current_version_id, p.doi FROM papers AS p JOIN source_versions AS v ON v.version_id = p.current_version_id"
-        " WHERE p.metadata_lookup IS NULL AND v.status IN ('INDEXED', 'PARTIAL') ORDER BY p.created_at",
+        " WHERE (p.metadata_lookup IS NULL OR p.publication_json IS NULL) AND v.status IN ('INDEXED', 'PARTIAL') ORDER BY p.created_at",
     ).fetchall()
 
 
-def fill_bibliography(connection: sqlite3.Connection, paper_id: str, looked_up: str, authors: list[str], year: int | None) -> None:
-    """서지 조회 결과. 비어 있는 저자·연도만 채우고 물은 식별자(looked_up)를 적는다. 그 사이 사용자가 정보를 고쳤으면
-    (metadata_lookup = edited) 아무것도 바꾸지 않는다."""
+def fill_bibliography(
+    connection: sqlite3.Connection, paper_id: str, looked_up: str, authors: list[str], year: int | None, publication: dict
+) -> None:
+    """서지 조회 결과. 아직 묻지 않은 것만 채운다: 저자·연도는 metadata_lookup이 NULL일 때 비어 있는 것만 채우고 물은 식별자
+    (looked_up)를 적는다. 출판 정보는 publication_json이 NULL일 때 적는다(찾지 못했으면 빈 정보). 그 사이 사용자가 정보를
+    고쳤으면(metadata_lookup = edited, 출판 정보를 적었으면 그 값) 그것은 바꾸지 않는다. SET의 식은 모두 바꾸기 전 값을 본다."""
     connection.execute(
-        "UPDATE papers SET authors_json = CASE WHEN authors_json = '[]' THEN ? ELSE authors_json END, year = COALESCE(year, ?),"
-        " metadata_lookup = ? WHERE paper_id = ? AND metadata_lookup IS NULL",
-        (json.dumps(authors, ensure_ascii=False), year, looked_up, paper_id),
+        "UPDATE papers SET authors_json = CASE WHEN metadata_lookup IS NULL AND authors_json = '[]' THEN ? ELSE authors_json END,"
+        " year = CASE WHEN metadata_lookup IS NULL THEN COALESCE(year, ?) ELSE year END,"
+        " publication_json = COALESCE(publication_json, ?), metadata_lookup = COALESCE(metadata_lookup, ?) WHERE paper_id = ?",
+        (json.dumps(authors, ensure_ascii=False), year, _publication_json(publication), looked_up, paper_id),
     )
 
 
@@ -249,6 +268,7 @@ def _to_paper(row: sqlite3.Row) -> PaperOut:
         authors=json.loads(row["authors_json"]),
         year=row["year"],
         doi=row["doi"] or None,  # 빈 글은 사용자가 지운 DOI다
+        publication=Publication.model_validate(json.loads(row["publication_json"] or "{}")),  # NULL은 아직 묻지 않았다
         created_at=row["created_at"],
         tags=json.loads(row["tags_json"]),
         last_opened_at=row["last_opened_at"],

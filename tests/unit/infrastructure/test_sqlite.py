@@ -35,8 +35,10 @@ def test_migrate_v6_adds_answers_and_chat_columns_and_keeps_shared_packets(tmp_p
     migrate(db_path)
 
     with closing(connect(db_path)) as connection:
-        assert connection.execute("PRAGMA user_version").fetchone()[0] == len(MIGRATIONS) == 22
-        assert "metadata_lookup" in {row[1] for row in connection.execute("PRAGMA table_info(papers)")}  # v20: 서지 조회
+        assert connection.execute("PRAGMA user_version").fetchone()[0] == len(MIGRATIONS) == 23
+        paper_columns = {row[1] for row in connection.execute("PRAGMA table_info(papers)")}
+        assert "metadata_lookup" in paper_columns  # v20: 서지 조회
+        assert "publication_json" in paper_columns  # v23: 출판 정보(인용 내보내기)
         tables = {row[0] for row in connection.execute("SELECT name FROM sqlite_master WHERE type = 'table'")}
         assert {"projects", "project_papers", "paper_cards"} <= tables  # v21: 프로젝트와 논문 카드
         assert "project_chat_titles" in tables  # v22: 프로젝트 대화의 이름

@@ -19,7 +19,11 @@ from paperloom.documents.bibliography_lookup import BibliographyService
 FIXTURE_DIR = Path(__file__).resolve().parents[2] / "fixtures" / "pdf-layout"
 NAVIGATION_DOI = json.loads((FIXTURE_DIR / "text-extraction.json").read_text(encoding="utf-8"))["documents"]["text-navigation.pdf"]["doi"]
 UNTITLED_ARXIV = "2401.01234"  # text-untitled.pdf 왼쪽 여백의 세로 도장 arXiv:2401.01234v2
-RECORD = Record(["Ada Lovelace", "Alan Turing"], 2022)
+PUBLICATION = {"type": "article", "venue": "Synthetic Journal", "volume": "7", "issue": "2", "pages": "10-20", "month": 3}
+RECORD = Record(["Ada Lovelace", "Alan Turing"], 2022, PUBLICATION)
+NO_PUBLICATION = {
+    "type": None, "venue": None, "volume": None, "issue": None, "pages": None, "article_number": None, "publisher": None, "month": None, "arxiv": None,
+}
 
 
 class FakeFetch:
@@ -88,7 +92,9 @@ def test_lookup_fills_empty_authors_and_year_once_extraction_is_done(app, client
     assert fetch.asked == [("doi", NAVIGATION_DOI)]
     saved = paper_of(client, paper)
     assert (saved["authors"], saved["year"]) == (RECORD.authors, RECORD.year)
+    assert saved["publication"] == {**NO_PUBLICATION, **PUBLICATION}
     assert (paper_of(client, plain)["authors"], paper_of(client, plain)["year"]) == ([], None)
+    assert paper_of(client, plain)["publication"] == NO_PUBLICATION
     # 한 번 물은 논문은 다시 묻지 않는다
     assert lookup(data_dir, fetch) == 0
     assert len(fetch.asked) == 1
@@ -97,13 +103,14 @@ def test_lookup_fills_empty_authors_and_year_once_extraction_is_done(app, client
 def test_lookup_reads_the_arxiv_number_from_the_turned_margin_stamp(app, client, data_dir):
     paper = upload(client, "text-untitled.pdf")
     drain(app)
-    fetch = FakeFetch({("arxiv", UNTITLED_ARXIV): Record(["Grace Hopper"], 2024)})
+    fetch = FakeFetch({("arxiv", UNTITLED_ARXIV): Record(["Grace Hopper"], 2024, {"type": "preprint", "arxiv": UNTITLED_ARXIV})})
     assert lookup(data_dir, fetch) == 1
     assert fetch.asked == [("arxiv", UNTITLED_ARXIV)]
     assert (paper_of(client, paper)["authors"], paper_of(client, paper)["year"]) == (["Grace Hopper"], 2024)
+    assert paper_of(client, paper)["publication"] == {**NO_PUBLICATION, "type": "preprint", "arxiv": UNTITLED_ARXIV}
 
 
-def test_lookup_fills_only_what_is_empty_and_never_a_paper_the_user_edited(app, client, data_dir):
+def test_lookup_fills_only_what_is_empty_and_never_the_authors_of_a_paper_the_user_edited(app, client, data_dir):
     kept = upload(client, "text-navigation.pdf")
     edited = upload(client, "text-untitled.pdf")
     body = {**{key: edited[key] for key in ("title", "authors", "doi")}, "year": None}
@@ -113,10 +120,65 @@ def test_lookup_fills_only_what_is_empty_and_never_a_paper_the_user_edited(app, 
         connection.execute("UPDATE papers SET year = 2019 WHERE paper_id = ?", (kept["paper_id"],))  # 연도만 있던 논문
     fetch = FakeFetch({("doi", NAVIGATION_DOI): RECORD, ("arxiv", UNTITLED_ARXIV): RECORD})
 
-    assert lookup(data_dir, fetch) == 1
-    assert fetch.asked == [("doi", NAVIGATION_DOI)]
+    # 고친 논문도 출판 정보는 적은 적이 없으므로 묻는다(2026-12-08)
+    assert lookup(data_dir, fetch) == 2
+    assert fetch.asked == [("doi", NAVIGATION_DOI), ("arxiv", UNTITLED_ARXIV)]
     assert (paper_of(client, kept)["authors"], paper_of(client, kept)["year"]) == (RECORD.authors, 2019)
     assert (paper_of(client, edited)["authors"], paper_of(client, edited)["year"]) == ([], None)
+    assert paper_of(client, edited)["publication"] == {**NO_PUBLICATION, **PUBLICATION}
+    assert lookup(data_dir, fetch) == 0
+
+
+def test_a_paper_looked_up_before_publications_is_asked_once_more_for_the_publication_only(app, client, data_dir):
+    paper = upload(client, "text-navigation.pdf")
+    drain(app)
+    with closing(sqlite3.connect(data_dir / "paperloom.sqlite3")) as connection, connection:  # 스키마 v23 전에 조회했다
+        connection.execute(
+            "UPDATE papers SET authors_json = '[\"Old Author\"]', year = NULL, metadata_lookup = ? WHERE paper_id = ?",
+            (f"doi:{NAVIGATION_DOI}", paper["paper_id"]),
+        )
+    fetch = FakeFetch({("doi", NAVIGATION_DOI): RECORD})
+
+    assert lookup(data_dir, fetch) == 1
+    saved = paper_of(client, paper)
+    assert (saved["authors"], saved["year"]) == (["Old Author"], None)  # 저자·연도는 이미 물었다: 지운 연도도 채우지 않는다
+    assert saved["publication"] == {**NO_PUBLICATION, **PUBLICATION}
+    assert lookup(data_dir, fetch) == 0
+
+
+def test_a_publication_the_user_wrote_is_kept_and_an_empty_one_waits_for_the_lookup(app, client, data_dir):
+    written = upload(client, "text-navigation.pdf")
+    empty = upload(client, "text-untitled.pdf")
+    base = {"authors": [], "year": None, "doi": None}
+    mine = {"type": "inproceedings", "venue": "My Workshop", "pages": "1-4"}
+    response = client.put(f"/api/v1/papers/{written['paper_id']}/metadata", json={**base, "title": "W", "doi": NAVIGATION_DOI, "publication": mine})
+    assert response.json()["publication"] == {**NO_PUBLICATION, **mine}
+    response = client.put(f"/api/v1/papers/{empty['paper_id']}/metadata", json={**base, "title": "E", "publication": {"venue": " ", "month": None}})
+    assert response.json()["publication"] == NO_PUBLICATION
+    drain(app)
+    fetch = FakeFetch({("doi", NAVIGATION_DOI): RECORD, ("arxiv", UNTITLED_ARXIV): RECORD})
+
+    assert lookup(data_dir, fetch) == 1
+    assert fetch.asked == [("arxiv", UNTITLED_ARXIV)]
+    assert paper_of(client, written)["publication"] == {**NO_PUBLICATION, **mine}
+    assert paper_of(client, empty)["publication"] == {**NO_PUBLICATION, **PUBLICATION}
+
+    # 조회한 뒤에는 고친 대로 둔다: 보내지 않으면 그대로, 모두 지우면 빈 정보
+    response = client.put(f"/api/v1/papers/{empty['paper_id']}/metadata", json={**base, "title": "E2"})
+    assert response.json()["publication"] == {**NO_PUBLICATION, **PUBLICATION}
+    response = client.put(f"/api/v1/papers/{empty['paper_id']}/metadata", json={**base, "title": "E3", "publication": {}})
+    assert response.json()["publication"] == NO_PUBLICATION
+    assert lookup(data_dir, fetch) == 0
+
+
+@pytest.mark.parametrize(
+    "publication",
+    [{"type": "thesis"}, {"month": 13}, {"arxiv": "2401.01234v2"}, {"venue": "V" * 501}, {"pages": "1" * 51}, {"series": "LNCS"}],
+)
+def test_a_strange_publication_is_refused(client, publication):
+    paper = upload(client, "text-navigation.pdf")
+    body = {"title": "T", "authors": [], "year": None, "doi": None, "publication": publication}
+    assert client.put(f"/api/v1/papers/{paper['paper_id']}/metadata", json=body).status_code == 422
 
 
 def test_a_network_error_leaves_the_paper_to_ask_again(app, client, data_dir):

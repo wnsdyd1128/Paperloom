@@ -65,6 +65,7 @@ class MetadataSettings(_Strict):
     """논문 정보의 서지 조회(documents.bibliography)."""
 
     # 비어 있는 저자·연도를 DOI는 Crossref, arXiv 번호는 arXiv에 물어 채운다(2026-11-16 사용자 결정). 밖으로는 식별자만 나간다.
+    # 2026-12-08부터 인용 내보내기에 쓸 출판 정보(게재처·권·호·쪽 등)도 같은 응답에서 채운다.
     # 시험이 밖으로 나가지 않게 기본은 끄고, 실행 설정(ops/config의 docker·local·bundle)에서 켠다
     lookup: bool = False
 

@@ -151,7 +151,7 @@ class DocumentService:
             return repository.get_paper(connection, paper_id)
 
     def update_metadata(self, paper_id: str, metadata: PaperMetadataIn) -> PaperOut | None:
-        """사용자가 고친 제목·저자·연도·DOI (D5). 논문이 없으면 None."""
+        """사용자가 고친 제목·저자·연도·DOI (D5)와 출판 정보(인용 내보내기). 논문이 없으면 None."""
         with closing(connect(self._db_path)) as connection, connection:
             fields = metadata.model_dump()
             if not repository.update_metadata(connection, paper_id, **fields):

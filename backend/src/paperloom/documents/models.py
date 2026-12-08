@@ -1,10 +1,38 @@
 """Library REST 응답 계약 (IMPL §4.1). 저장 경로(`storage_ref`)와 `owner_id`는 노출하지 않는다."""
 
-from typing import Annotated
+from typing import Annotated, Literal
 
 from pydantic import BaseModel, ConfigDict, Field, field_validator
 
 from paperloom.documents.metadata import DOI_PATTERN
+
+# 출판 정보 글의 길이 한도. 서지 조회(documents.bibliography)는 이 길이로 자른다.
+MAX_VENUE = 500
+MAX_PUBLISHER = 300
+MAX_NUMBER = 50  # 권·호·쪽·논문 번호
+ARXIV_PATTERN = r"^(\d{4}\.\d{4,5}|[A-Za-z][A-Za-z.-]*/\d{7})$"  # 판 번호(v2) 없이. 예전 꼴은 math.GT/0309136 등
+
+
+class Publication(BaseModel):
+    """출판 정보 (2026-12-08 사용자 결정: 인용 내보내기). 서지 조회가 채우고 논문 정보에서 고친다. 모르는 값은 None이다.
+    type: article(학술지), inproceedings(학회), preprint, chapter(책의 장), report(기술 보고서), misc(그 밖)."""
+
+    model_config = ConfigDict(extra="forbid", str_strip_whitespace=True)
+
+    type: Literal["article", "inproceedings", "preprint", "chapter", "report", "misc"] | None = None
+    venue: str | None = Field(default=None, max_length=MAX_VENUE)  # 학술지·학회 논문집·책 이름
+    volume: str | None = Field(default=None, max_length=MAX_NUMBER)
+    issue: str | None = Field(default=None, max_length=MAX_NUMBER)
+    pages: str | None = Field(default=None, max_length=MAX_NUMBER)  # "36-44" 또는 "12"
+    article_number: str | None = Field(default=None, max_length=MAX_NUMBER)  # ACM 학술지 등이 쪽 대신 쓰는 번호
+    publisher: str | None = Field(default=None, max_length=MAX_PUBLISHER)
+    month: int | None = Field(default=None, ge=1, le=12)
+    arxiv: str | None = Field(default=None, max_length=MAX_NUMBER, pattern=ARXIV_PATTERN)
+
+    @field_validator("venue", "volume", "issue", "pages", "article_number", "publisher", "arxiv", mode="before")
+    @classmethod
+    def _blank_is_unknown(cls, value: object) -> object:
+        return None if isinstance(value, str) and not value.strip() else value
 
 
 class SourceVersionOut(BaseModel):
@@ -33,6 +61,7 @@ class PaperOut(BaseModel):
     authors: list[str]
     year: int | None
     doi: str | None
+    publication: Publication = Field(default_factory=Publication)  # 아직 서지 조회 전이면 모두 None
     created_at: str
     current_version: SourceVersionOut
     # 서재 표 (U6)
@@ -67,7 +96,8 @@ class TagRenameIn(BaseModel):
 
 
 class PaperMetadataIn(BaseModel):
-    """논문 정보 고치기 (2026-10-02 사용자 결정 D5). 네 값을 모두 보내 바꾼다. 앞뒤 빈칸은 지우고, 빈 저자는 뺀다."""
+    """논문 정보 고치기 (2026-10-02 사용자 결정 D5). 네 값을 모두 보내 바꾼다. 앞뒤 빈칸은 지우고, 빈 저자는 뺀다.
+    출판 정보(publication)는 보내지 않으면 그대로 둔다. 아직 서지 조회를 하지 않았는데 모두 비어 있으면 조회가 채운다."""
 
     model_config = ConfigDict(extra="forbid", str_strip_whitespace=True)
 
@@ -75,6 +105,7 @@ class PaperMetadataIn(BaseModel):
     authors: list[str] = Field(max_length=100)
     year: int | None = Field(ge=1000, le=2100)
     doi: str | None = Field(max_length=200, pattern=DOI_PATTERN)
+    publication: Publication | None = None
 
     @field_validator("authors")
     @classmethod
