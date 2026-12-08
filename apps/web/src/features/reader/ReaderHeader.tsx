@@ -35,6 +35,8 @@ type Props = Readonly<{
   /** 사이드바 대화에서 논문 본문으로 3줄 요약을 묻는다 (A9) */
   onSummary: () => void;
   onCopyLink: () => void;
+  /** 인용 내보내기 단추와 창 (CitationMenu) */
+  citation: ReactNode;
   /** PDF로 내보내기 단추와 창 (PdfExportMenu) */
   pdfExport: ReactNode;
   /** Wiki로 내보내기 단추를 보일지 (설정 wiki.enabled, 개발 중이라 기본으로 숨긴다) */
@@ -46,7 +48,7 @@ type Props = Readonly<{
 
 /**
  * Reader 머리 56px (시안 Reader v3). 왼쪽: 목차 토글·로고(서재로)·제목, 가운데: 논문 정보·찾기·배율·축소·확대·쪽 번호·영역 설명·3줄 요약,
- * 오른쪽: 쪽 추출 상태·Claude Code 상태·설정·PDF로 내보내기·Wiki로 내보내기·위치 링크 복사.
+ * 오른쪽: 쪽 추출 상태·Claude Code 상태·설정·인용 내보내기·PDF로 내보내기·Wiki로 내보내기·위치 링크 복사.
  */
 export function ReaderHeader(props: Props) {
   const { title, ready, zoom, regionMode, bridge } = props;
@@ -142,6 +144,7 @@ export function ReaderHeader(props: Props) {
         <button type="button" className="btn btn-icon head-icon" aria-label="설정" title="설정" onClick={props.onOpenSettings}>
           <Icon name="settings" size={17} />
         </button>
+        {props.citation}
         {props.pdfExport}
         {props.wikiExport && (
           <button

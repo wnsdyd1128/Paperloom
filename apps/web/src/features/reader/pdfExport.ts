@@ -51,8 +51,13 @@ const NOT_IN_FILE_NAMES = new Set(["/", String.fromCharCode(92), ":", "*", "?", 
 
 /** 내려받을 파일 이름: 논문 제목에서 Windows 파일 이름에 쓸 수 없는 글자(제어 문자 포함)를 _로 바꾼다 */
 export function pdfFileName(title: string): string {
+  return paperFileName(title, "pdf");
+}
+
+/** 논문 제목으로 지은 파일 이름(pdfFileName과 같은 규칙). 인용 내보내기의 .bib·.txt도 쓴다. */
+export function paperFileName(title: string, extension: string): string {
   const base = Array.from(title, (char) => (char.charCodeAt(0) < 32 || NOT_IN_FILE_NAMES.has(char) ? "_" : char))
     .join("")
     .trim();
-  return `${base || "논문"}.pdf`;
+  return `${base || "논문"}.${extension}`;
 }

@@ -325,7 +325,7 @@
 }
 
 .shelf-table .col-actions {
-  width: 36px;
+  width: 66px; /* 인용·삭제 단추 둘 */
 }
 
 /* 제목 칸: 첫 쪽 썸네일, 제목(여는 단추), 저자·연도·쪽 수 한 줄 */
@@ -545,7 +545,14 @@
   padding-inline: 4px;
 }
 
-.paper-delete {
+.row-buttons {
+  display: flex;
+  justify-content: flex-end;
+  gap: 2px;
+}
+
+.paper-delete,
+.row-buttons .citation-button {
   width: 28px;
   height: 28px;
   color: var(--color-neutral-600);
@@ -553,7 +560,9 @@
 }
 
 .shelf-table tr:hover .paper-delete,
-.shelf-table tr:focus-within .paper-delete {
+.shelf-table tr:focus-within .paper-delete,
+.shelf-table tr:hover .row-buttons .citation-button,
+.shelf-table tr:focus-within .row-buttons .citation-button {
   opacity: 1;
 }
 
