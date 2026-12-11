@@ -111,6 +111,23 @@ curl -fsSL https://claude.ai/install.sh | bash
 | 리눅스 (arm64) | [Paperloom-linux-arm64.tar.gz](https://github.com/wnsdyd1128/Paperloom/releases/latest/download/Paperloom-linux-arm64.tar.gz) |
 | macOS (Apple Silicon) | [Paperloom-macos-arm64.tar.gz](https://github.com/wnsdyd1128/Paperloom/releases/latest/download/Paperloom-macos-arm64.tar.gz) |
 
+Windows는 파일 탐색기에서 이렇게 풉니다. 압축을 푼 폴더는 약 370MB입니다.
+
+1. 받은 `Paperloom-windows-x64.zip`을 마우스 오른쪽 버튼으로 클릭하고 `속성`을 엽니다. 아래쪽에 `차단 해제`가 있으면 체크하고 `확인`을 누릅니다. 그러면 처음 실행할 때 `Windows의 PC 보호` 창이 뜨지 않습니다.
+2. 다시 오른쪽 버튼으로 클릭하고 `모두 압축 풀기`를 고릅니다. 대상 폴더를 `C:\`로 바꿉니다. zip 안에 `Paperloom` 폴더가 들어 있으므로 `압축 풀기`를 누르면 `C:\Paperloom`이 생깁니다. 파일이 5천 개가 넘어 몇 분 걸릴 수 있습니다.
+
+zip을 두 번 클릭해 연 창에서 `Paperloom.cmd`를 바로 실행하면 Paperloom이 켜지지 않습니다. 압축을 꼭 끝까지 풀고 푼 폴더에서 `Paperloom.cmd`를 실행합니다.
+
+PowerShell에서 아래 명령을 실행해 받아 풀 수도 있습니다. 이렇게 받으면 탐색기보다 빨리 풀리고 처음 실행할 때 `Windows의 PC 보호` 창도 뜨지 않습니다.
+
+```powershell
+cd ~
+curl.exe -fLO https://github.com/wnsdyd1128/Paperloom/releases/latest/download/Paperloom-windows-x64.zip
+tar -xf Paperloom-windows-x64.zip
+```
+
+사용자 폴더(`C:\Users\<사용자>`)에 `Paperloom` 폴더가 생깁니다. 이어서 `.\Paperloom\Paperloom.cmd`를 실행하면 Paperloom이 켜집니다.
+
 리눅스·macOS는 터미널에서 받으면서 풀 수도 있습니다. 지금 폴더에 `Paperloom` 폴더가 생깁니다(파일 이름은 위 표에서 고릅니다).
 
 ```bash
@@ -119,14 +136,32 @@ curl -fsSL https://github.com/wnsdyd1128/Paperloom/releases/latest/download/Pape
 
 ### 3. 실행
 
-`Paperloom` 폴더의 실행 파일을 켭니다. 서버와 Claude Code 브리지가 함께 켜지고 브라우저에서 <http://127.0.0.1:8000>이 열립니다.
+`Paperloom` 폴더의 실행 파일로 Paperloom을 켭니다. 서버와 Claude Code 브리지가 함께 켜지고 브라우저에서 <http://127.0.0.1:8000>이 열립니다. 화면 오른쪽 위 `Claude Code (이 PC)` 표시에 `꺼짐`이 없으면 AI 기능을 쓸 수 있습니다. 서재(논문, 주석, 대화)는 압축을 푼 `Paperloom` 폴더가 아니라 사용자 폴더의 `.paperloom/data`(Windows는 `%USERPROFILE%\.paperloom\data`)에 저장됩니다.
 
-- **Windows**: `Paperloom.cmd`를 두 번 누릅니다. 처음 실행할 때 Windows가 경고 창을 띄우면 `추가 정보` → `실행`을 누릅니다. 인터넷에서 받은 서명 없는 파일이라 뜹니다.
+#### Windows
+
+1. `Paperloom` 폴더의 `Paperloom.cmd`를 두 번 클릭합니다. 파일 확장자가 보이지 않으면 종류가 `Windows 명령어 스크립트`인 `Paperloom` 파일이 `Paperloom.cmd`입니다.
+2. 처음 실행할 때 `Windows의 PC 보호` 창이 뜨면 `추가 정보` → `실행`을 누릅니다. 이 창은 인터넷에서 받은 파일에 디지털 서명이 없어서 뜹니다. 압축을 풀기 전에 `차단 해제`를 했거나 PowerShell로 받았다면 뜨지 않습니다.
+3. 검은 `Paperloom` 창이 뜨고 10초쯤 뒤 브라우저에 Paperloom 화면이 열립니다. 창에는 아래와 같이 나옵니다. 첫 줄의 버전 번호는 예시와 다를 수 있고 사이사이에 `INFO:`로 시작하는 로그가 섞입니다.
+
+   ```text
+   Claude Code 2.1.345 (Claude Code): 준비됐습니다.
+   Paperloom: http://127.0.0.1:8000
+   이 창을 닫거나 Ctrl+C를 누르면 꺼집니다.
+   ```
+
+   첫 줄에 `준비됐습니다` 대신 `Claude Code:` 다음에 안내가 나오면 Claude Code가 설치되지 않았거나 로그인하지 않은 것입니다. [문제 해결](#문제-해결)을 봅니다. Claude Code를 설치하거나 로그인하기 전에도 읽기, 검색, 하이라이트, 주석은 됩니다.
+4. Paperloom을 쓰는 동안 이 창을 열어 둡니다(최소화해도 됩니다). 브라우저 탭만 닫았다면 <http://127.0.0.1:8000>을 다시 열거나 `Paperloom.cmd`를 다시 두 번 클릭합니다. 이미 켜져 있으면 브라우저만 열립니다.
+5. Paperloom을 끌 때는 창을 닫거나 그 창에서 `Ctrl`+`C`를 누릅니다. `일괄 작업을 끝내시겠습니까 (Y/N)?`가 나오면 `Y`를 누릅니다.
+
+자주 켠다면 바로 가기를 만들어 둡니다. `Paperloom.cmd`를 오른쪽 버튼으로 클릭하고(Windows 11에서는 `추가 옵션 표시`를 먼저 누릅니다) `보내기` → `바탕 화면에 바로 가기 만들기`를 누릅니다. `Paperloom.cmd` 파일만 다른 곳으로 옮기거나 복사하면 Paperloom이 켜지지 않습니다.
+
+#### 리눅스·macOS
+
 - **리눅스**: 터미널에서 `./Paperloom/Paperloom.sh`를 실행합니다.
-- **macOS**: Finder에서 `Paperloom.command`를 두 번 누르거나 터미널에서 `./Paperloom/Paperloom.command`를 실행합니다. 압축본은 서명하지 않았으므로 브라우저로 받았다면 macOS가 실행을 막을 수 있습니다. 그때는 터미널에서 `xattr -dr com.apple.quarantine Paperloom`을 한 번 실행하거나, 위의 `curl` 명령으로 다시 받습니다(터미널로 받은 파일은 막지 않습니다).
-- 켜진 창에 Claude Code가 준비됐는지 나옵니다. 화면 오른쪽 위 `Claude Code (이 PC)` 표시에 `꺼짐`이 없으면 AI 기능을 쓸 수 있습니다.
-- 창을 닫거나 `Ctrl`+`C`를 누르면 Paperloom이 꺼집니다. 켜져 있을 때 실행 파일을 다시 켜면 브라우저만 엽니다.
-- 서재(논문·주석·대화)는 압축본 폴더가 아니라 사용자 폴더의 `.paperloom/data`(Windows는 `%USERPROFILE%\.paperloom\data`)에 저장됩니다.
+- **macOS**: Finder에서 `Paperloom.command`를 두 번 클릭하거나 터미널에서 `./Paperloom/Paperloom.command`를 실행합니다. 압축 파일에는 디지털 서명이 없으므로 브라우저로 받았다면 macOS가 실행을 막을 수 있습니다. 그때는 터미널에서 `xattr -dr com.apple.quarantine Paperloom`을 한 번 실행하거나 위의 리눅스와 macOS용 `curl` 명령으로 다시 받습니다(터미널로 받은 파일은 막지 않습니다).
+- 열린 창에 Claude Code가 준비됐는지 나옵니다.
+- 창을 닫거나 `Ctrl`+`C`를 누르면 Paperloom이 꺼집니다. Paperloom이 켜져 있을 때 실행 파일을 다시 실행하면 브라우저만 열립니다.
 
 ## Docker로 실행
 
@@ -341,8 +376,9 @@ docker run --rm -v paperloom_paperloom-data:/from -v "$HOME/.paperloom:/to" alpi
 | `Claude Code 브리지가 꺼져 있습니다` | 압축본의 실행 파일을 다시 켜거나(Docker는 [브리지를 실행](#브리지)) `다시 확인` |
 | `Claude Code CLI(claude)를 찾지 못했습니다` | [Claude Code를 설치](#1-claude-code-설치로그인)한 뒤 Paperloom 창을 닫고 다시 켭니다 |
 | `Claude Code에 로그인하지 않았습니다` | 터미널에서 `claude`를 실행해 구독 계정으로 로그인. 1분 안에 Paperloom이 알아챕니다 |
-| Paperloom 창에 `8000번 포트를 열지 못했습니다` | 다른 프로그램이 그 포트를 씁니다. 그 프로그램을 끄거나 압축본의 `config/paperloom.yaml`에서 `port`를 바꿉니다(Docker로 띄운 Paperloom 서버는 끄지 않아도 그대로 씁니다) |
+| Paperloom 창에 `8000번 포트를 열지 못했습니다`나 `8001번 포트를 열지 못했습니다` | 다른 프로그램이 그 포트를 씁니다. Windows에서는 Hyper-V, WSL, Docker가 포트를 예약해 막기도 합니다. `netsh int ipv4 show excludedportrange protocol=tcp`를 실행했을 때 나오는 범위에 그 포트가 들어 있으면 예약 때문에 막힌 경우입니다. 그 포트를 쓰는 프로그램을 끄거나 `Paperloom` 폴더의 `config/paperloom.yaml`에서 포트를 바꿉니다. 서버 포트(8000)는 `port` 값을 고칩니다. 브리지 포트(8001)는 `app:` 아래에 `claude_code_url: http://127.0.0.1:8011`처럼 한 줄을 추가합니다. 8000번 포트를 쓰는 프로그램이 Docker로 실행한 Paperloom 서버라면 끄지 않아도 됩니다. 실행 파일이 그 서버를 그대로 씁니다 |
 | (Windows) 압축을 풀 때 경로가 너무 길다는 오류 | `C:\Paperloom`처럼 짧은 경로에 풉니다 |
+| (Windows) Paperloom 창에 `지정된 경로를 찾을 수 없습니다.`가 나오고 멈춤 | 압축을 끝까지 풀지 않고 zip 안에서 실행했거나 `Paperloom.cmd`만 옮겼습니다. [폴더째 풀고](#2-paperloom-받기) 그 안의 `Paperloom.cmd`를 실행합니다 |
 | (macOS) `Paperloom.command`나 `python3.13`을 열 수 없다는 창 | 서명하지 않은 압축본을 브라우저로 받으면 뜹니다. 터미널에서 `xattr -dr com.apple.quarantine Paperloom` |
 | 본문 추출이 `검색 불가 · 글자 층 없음(스캔·이미지)` | 스캔 PDF는 글자를 읽지 못해 검색·근거·번역을 쓸 수 없습니다 |
 | 화면이 예전 모습 그대로 | 다시 빌드하기 전에 열어 둔 탭을 새로고침 |
