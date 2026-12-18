@@ -354,6 +354,39 @@
   background: rgb(0 0 0 / 11%);
 }
 
+/* 번역본만: 하이라이트는 걸친 원문 문장의 번역문에 칠한다(highlightTargets). 짝이 없으면 원문 자리에 쪽 그림과 곱해 칠한다 */
+.translated-sentence[data-color="c1"],
+.translated-highlight[data-color="c1"] {
+  background: var(--mark-c1);
+}
+
+.translated-sentence[data-color="c2"],
+.translated-highlight[data-color="c2"] {
+  background: var(--mark-c2);
+}
+
+.translated-sentence[data-color="c3"],
+.translated-highlight[data-color="c3"] {
+  background: var(--mark-c3);
+}
+
+.translated-highlights {
+  position: absolute;
+  inset: 0;
+  pointer-events: none;
+  mix-blend-mode: multiply;
+}
+
+.translated-highlight {
+  position: absolute;
+  mix-blend-mode: multiply;
+}
+
+/* 번역본만에서 고른 번역 문장(저장·질문은 그 원문 문장 전체에 한다) */
+.translated-sentence.is-picked {
+  background: var(--mark-selection);
+}
+
 .source-overlay {
   position: absolute;
   inset: 0;

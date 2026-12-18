@@ -1,10 +1,12 @@
 import { describe, expect, it } from "vitest";
 
 import { pageInfos, scrollDelta, viewPosition } from "./channel";
+import { highlightTargets, type TargetBlock } from "./highlightTargets";
 import { blockAtPoint, groupAtPoint } from "./linkedSentence";
 import { locateText } from "./locate";
 import { batchProgress, nextPageToTranslate, type PageInfo } from "./schedule";
 import { sentenceGroups } from "./sentences";
+import { pickedSource } from "./translatedSelection";
 import { blockFrame, singleLineRoom, styledRuns, translatableBlocks, wholeMark } from "./typeset";
 
 const page = (pageIndex: number, extra: Partial<PageInfo> = {}): PageInfo => ({ pageIndex, hasText: true, ...extra });
@@ -245,5 +247,71 @@ describe("blockFrame (레이아웃 유지 문단: 원문 글꼴 크기·줄 간�
     expect(singleLineRoom({ left: 350, width: 100 }, 600)).toBeCloseTo(214, 5); // 564 - 350
     expect(singleLineRoom({ left: 50, width: 500 }, 600)).toBeCloseTo(514, 5); // 쪽 폭 줄
     expect(singleLineRoom({ left: 200, width: 400 }, 600)).toBe(400); // 이미 더 넓다
+  });
+});
+
+const TEXT = "Caches cut the worst case. Partitioning keeps tasks apart. The bound holds.";
+const target = (blockId: string, text: string, ranges: (readonly [number, number])[][]): TargetBlock => ({
+  blockId,
+  text,
+  groups: ranges.map((item, index) => ({ text: `번역 ${index}`, ranges: item })),
+});
+// 문장 셋을 묶음 셋으로
+const BLOCK = target("b1", TEXT, [[[0, 26]], [[27, 58]], [[59, 75]]]);
+
+describe("highlightTargets (번역본만의 하이라이트 자리, 2026-12-18 오너 요청: PDF 번역본 내보내기 highlight_targets와 같은 규칙)", () => {
+  it("하이라이트가 걸친 문장 묶음을 모두 칠한다", () => {
+    expect(highlightTargets("worst case", "", "", [BLOCK])).toEqual(["b1:0"]);
+    expect(highlightTargets("case. Partitioning", "", "", [BLOCK])).toEqual(["b1:0", "b1:1"]);
+  });
+
+  it("공백·하이픈·합자·대소문자가 달라도 찾는다", () => {
+    const broken = ["Parti-", "tioning KEEPS"].join(String.fromCharCode(10)); // 줄 끝 하이픈과 줄바꿈
+    expect(highlightTargets(broken, "", "", [BLOCK])).toEqual(["b1:1"]);
+    expect(highlightTargets("ﬁne", "", "", [target("b2", "A fine bound.", [[[0, 13]]])])).toEqual(["b2:0"]);
+  });
+
+  it("같은 인용이 여럿이면 앞뒤 글이 맞는 자리, 아니면 앞 자리", () => {
+    const repeated = target("b3", "The bound holds. The bound fails.", [[[0, 16]], [[17, 33]]]);
+    expect(highlightTargets("The bound", "", "", [repeated])).toEqual(["b3:0"]);
+    expect(highlightTargets("The bound", "holds.", "fails", [repeated])).toEqual(["b3:1"]);
+  });
+
+  it("문단을 넘는 하이라이트는 두 문단에 칠하고, 번역한 문단에 없는 인용은 짝이 없다(원문 자리에 칠한다)", () => {
+    const second = target("b2", "Next paragraph starts here.", [[[0, 27]]]);
+    expect(highlightTargets("bound holds. Next paragraph", "", "", [BLOCK, second])).toEqual(["b1:2", "b2:0"]);
+    expect(highlightTargets("Figure 3 caption", "", "", [BLOCK])).toEqual([]);
+    expect(highlightTargets("  ", "", "", [BLOCK])).toEqual([]);
+  });
+});
+
+describe("pickedSource (번역본만에서 고른 번역 문장 → 원문 선택, 2026-12-18 오너 요청)", () => {
+  const blocks = [
+    { block_id: "b1", text: TEXT },
+    { block_id: "b2", text: "Next paragraph starts here." },
+  ];
+  const translated = [
+    { block_id: "b1", sentences: [{ start: 0, end: 26, text: "첫 문장" }, { start: 27, end: 58, text: "둘째 문장" }, { start: 59, end: 75, text: "셋째 문장" }] },
+    { block_id: "b2", sentences: [{ start: 0, end: 27, text: "다음 문단" }] },
+  ];
+
+  it("고른 묶음의 원문 문장 전체가 인용이고, 앞뒤 글은 그 문단 안에서 공백을 하나로 줄여 자른다(원문 선택처럼 인용 쪽 공백은 둔다)", () => {
+    const source = pickedSource([{ blockId: "b1", group: 1 }], blocks, translated, 10);
+    expect(source).toMatchObject({ quote: "Partitioning keeps tasks apart.", prefix: "rst case. ", suffix: " The bound" });
+    expect(source?.parts).toEqual([{ block: blocks[0], start: 27, end: 58 }]);
+  });
+
+  it("문단을 넘어 고르면 문단마다 처음~끝 범위를 잇고, 빈 번역(앞 묶음에 합친 문장)의 원문도 함께 고른다", () => {
+    const merged = [{ block_id: "b1", sentences: [{ start: 0, end: 26, text: "앞 두 문장" }, { start: 27, end: 58, text: "" }, { start: 59, end: 75, text: "셋째" }] }, translated[1]];
+    expect(pickedSource([{ blockId: "b1", group: 0 }], blocks, merged, 64)?.quote).toBe("Caches cut the worst case. Partitioning keeps tasks apart.");
+    expect(pickedSource([{ blockId: "b1", group: 2 }, { blockId: "b2", group: 0 }], blocks, translated, 64)).toMatchObject({
+      quote: "The bound holds. Next paragraph starts here.",
+      prefix: "Caches cut the worst case. Partitioning keeps tasks apart. ",
+      suffix: "",
+    });
+  });
+
+  it("그 쪽 번역에 없는 묶음만 골랐으면 null", () => {
+    expect(pickedSource([{ blockId: "b9", group: 0 }], blocks, translated, 64)).toBeNull();
   });
 });

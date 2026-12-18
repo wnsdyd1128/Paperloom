@@ -6,13 +6,15 @@ import "./translation.css";
 
 import type { PDFDocumentProxy, PageViewport } from "pdfjs-dist";
 import type { PDFViewer } from "pdfjs-dist/web/pdf_viewer.mjs";
-import { type RefObject, useCallback, useLayoutEffect, useState } from "react";
+import { type RefObject, useCallback, useLayoutEffect, useMemo, useState } from "react";
 
 import { Icon } from "../../shared/Icon";
-import { contentFrame } from "../reader/selection";
+import { contentFrame, type TranslatedPick } from "../reader/selection";
 import type { Language } from "./api";
+import type { PageHighlight } from "./highlightTargets";
 import type { LinkedSentence } from "./linkedSentence";
 import type { PageInfo } from "./schedule";
+import { groupKey } from "./sentences";
 import { type PageSize, type SourceHover, TranslatedPage } from "./TranslatedPage";
 import { LANGUAGE_LABELS, ModeMenu, MODE_LABELS, pageStatus, type TranslationMode, TranslationToolbar, useTranslationFont } from "./TranslationControls";
 import { TranslationText } from "./TranslationText";
@@ -124,6 +126,10 @@ type LayerProps = Readonly<{
   linked: LinkedSentence;
   /** 번역본만: 번역 쪽을 원문 쪽 옆이 아니라 원문 쪽 자리에 겹쳐 둔다(원문 쪽은 ReaderPage의 .is-translation-only가 감춘다) */
   overlay?: boolean;
+  /** 번역본만: 쪽마다 하이라이트(원문 쪽의 하이라이트가 감춰지므로 번역 쪽에 칠한다) */
+  highlights?: ReadonlyMap<number, readonly PageHighlight[]>;
+  /** 번역본만: 번역문에서 고른 번역 문장 묶음들 */
+  picked?: readonly TranslatedPick[];
 }>;
 
 /**
@@ -135,7 +141,7 @@ type LayerProps = Readonly<{
  * React가 className을 다시 쓸 때 지워져 원문 쪽이 번역 쪽 아래로 밀렸다, 2026-10-03 사용자 확인). 폭은 CSS 변수로 둔다.
  * 번역본만(overlay)은 같은 번역 쪽을 원문 쪽 자리에 둔다. 원문 쪽이 자리를 그대로 차지하므로 쪽 이동·확대·읽는 줄은 원문 그대로다.
  */
-export function TranslationLayer({ viewer, pdfDocument, scrollRef, layoutKey, translation, pages, onHover, linked, overlay = false }: LayerProps) {
+export function TranslationLayer({ viewer, pdfDocument, scrollRef, layoutKey, translation, pages, onHover, linked, overlay = false, highlights, picked }: LayerProps) {
   const [placed, setPlaced] = useState<readonly Placed[]>([]);
   const [resized, setResized] = useState(0);
 
@@ -181,6 +187,11 @@ export function TranslationLayer({ viewer, pdfDocument, scrollRef, layoutKey, tr
   }, [viewer, scrollRef, layoutKey, resized, overlay]);
 
   const load = useCallback((pageIndex: number) => !translation.entries.has(pageIndex) && void translation.load(pageIndex), [translation]);
+  const pickedByPage = useMemo(() => {
+    const byPage = new Map<number, Set<string>>();
+    for (const pick of picked ?? []) byPage.set(pick.pageIndex, (byPage.get(pick.pageIndex) ?? new Set()).add(groupKey(pick.blockId, pick.group)));
+    return byPage;
+  }, [picked]);
   return (
     <div className="translation-layer" aria-label="번역 쪽">
       {placed.map((item) => (
@@ -196,6 +207,8 @@ export function TranslationLayer({ viewer, pdfDocument, scrollRef, layoutKey, tr
             onHover={onHover}
             linked={linked}
             message={translation.entries.get(item.pageIndex)?.status === "ready" ? null : pageStatus(translation, item.pageIndex, pages[item.pageIndex]).text}
+            highlights={highlights?.get(item.pageIndex)}
+            picked={pickedByPage.get(item.pageIndex)}
           />
         </div>
       ))}

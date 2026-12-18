@@ -5,17 +5,19 @@
  * 쪽 그림은 화면에 들어올 때만 그린다.
  * 번역을 기다리는 동안은 번역될 문단의 줄 자리가 숨 쉬고, 보는 동안 번역이 도착하면 문단이 읽는 차례로 한 번 나타난다
  * (2026-11-16 사용자 요청). 저장된 번역을 읽었거나 화면 밖에서 번역된 쪽은 움직이지 않고 바로 보인다.
+ * 번역본만 보기에서는 하이라이트를 걸친 원문 문장의 번역문에 칠하고(짝이 없으면 원문 자리), 고른 번역 문장을 표시한다(2026-12-18 오너 요청).
  */
 import type { PDFDocumentProxy, PageViewport, RenderTask } from "pdfjs-dist";
-import { type CSSProperties, type RefObject, useEffect, useLayoutEffect, useRef, useState } from "react";
+import { type CSSProperties, type RefObject, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 
 import { springEasing } from "../../shared/spring";
 import type { TextBlock } from "../library/api";
 import { boxToQuad, quadToCssRect } from "../reader/geometry";
+import { highlightTargets, type PageHighlight } from "./highlightTargets";
 import type { LinkedSentence } from "./linkedSentence";
 import { useLayoutScale } from "./TranslationControls";
 import { StyledText } from "./TranslationText";
-import { type SentenceGroup, sentenceGroups } from "./sentences";
+import { groupKey, type SentenceGroup, sentenceGroups } from "./sentences";
 import { blockFrame, singleLineRoom, translatableBlocks, wholeMark } from "./typeset";
 import type { PageEntry } from "./useTranslation";
 
@@ -60,11 +62,17 @@ type Props = Readonly<{
   linked?: LinkedSentence;
   /** 쪽 위에 보일 안내(번역 전·번역 중·실패) */
   message: string | null;
+  /** 번역본만: 이 쪽의 하이라이트 */
+  highlights?: readonly PageHighlight[];
+  /** 번역본만: 고른 번역 문장 묶음들(sentences.groupKey) */
+  picked?: ReadonlySet<string>;
 }>;
 
 export type PageSize = Readonly<{ width: number; height: number }>;
 
-export function TranslatedPage({ pdfDocument, pageIndex, viewport, size, entry, root, onVisible, onHover, linked, message }: Props) {
+const NONE: ReadonlySet<string> = new Set();
+
+export function TranslatedPage({ pdfDocument, pageIndex, viewport, size, entry, root, onVisible, onHover, linked, message, highlights, picked = NONE }: Props) {
   const ref = useRef<HTMLDivElement>(null);
   const canvasRef = useRef<HTMLCanvasElement>(null);
   const visible = useInView(ref, root);
@@ -110,6 +118,23 @@ export function TranslatedPage({ pdfDocument, pageIndex, viewport, size, entry, 
   const translated = ready && blocks ? ready.translation.blocks.flatMap((item) => (blocks.has(item.block_id) ? [{ item, block: blocks.get(item.block_id)! }] : [])) : [];
   const waiting = entry?.status === "translating" && entry.blocks ? translatableBlocks(entry.blocks) : [];
   const covered = ready ? translated.map(({ block }) => block) : waiting;
+  // 번역본만: 하이라이트마다 걸친 원문 문장의 번역 묶음에 칠하고, 짝이 없으면(그림 영역·번역하지 않은 문단·번역 전 쪽) 원문 자리에 칠한다
+  const painted = useMemo(() => {
+    const colors = new Map<string, string>();
+    const unplaced: PageHighlight[] = [];
+    const targets = ready
+      ? ready.translation.blocks.flatMap((item) => {
+          const block = ready.blocks.find((candidate) => candidate.block_id === item.block_id);
+          return block ? [{ blockId: block.block_id, text: block.text, groups: sentenceGroups(item.sentences) }] : [];
+        })
+      : [];
+    for (const highlight of highlights ?? []) {
+      const keys = highlightTargets(highlight.quote, highlight.prefix, highlight.suffix, targets);
+      if (keys.length === 0) unplaced.push(highlight);
+      for (const key of keys) colors.set(key, highlight.color);
+    }
+    return { colors, unplaced };
+  }, [ready, highlights]);
   return (
     <div
       ref={ref}
@@ -155,9 +180,29 @@ export function TranslatedPage({ pdfDocument, pageIndex, viewport, size, entry, 
             scale={scale}
             arriveDelay={arriving ? Math.min(index, MAX_STAGGERED) * STAGGER_MS : null}
             linkedGroup={linked?.pageIndex === pageIndex && linked.blockId === block.block_id ? linked.group : null}
+            colors={painted.colors}
+            picked={picked}
             onHover={(ranges) => onHover(ranges && { pageIndex, block: { block_id: block.block_id, text: block.text, regions: block.regions }, ranges })}
           />
         ))}
+        {painted.unplaced.length > 0 && (
+          <div className="translated-highlights" aria-hidden="true">
+            {painted.unplaced.flatMap((highlight) =>
+              highlight.quads.map((quad, index) => {
+                const rect = quadToCssRect(viewport, quad);
+                return (
+                  <div
+                    key={`${highlight.annotationId}:${index}`}
+                    className="translated-highlight"
+                    data-color={highlight.color}
+                    data-annotation-id={highlight.annotationId}
+                    style={{ left: rect.left, top: rect.top, width: rect.right - rect.left, height: rect.bottom - rect.top }}
+                  />
+                );
+              }),
+            )}
+          </div>
+        )}
       </div>
       {message && <p className="translated-page-message">{message}</p>}
     </div>
@@ -176,6 +221,8 @@ function TranslatedBlockBox({
   scale,
   arriveDelay,
   linkedGroup,
+  colors,
+  picked,
   onHover,
 }: Readonly<{
   block: TextBlock;
@@ -185,6 +232,9 @@ function TranslatedBlockBox({
   /** 보는 동안 도착한 번역이면 나타나기 시작까지의 늦춤(ms). 아니면 null(바로 보인다) */
   arriveDelay: number | null;
   linkedGroup: number | null;
+  /** 하이라이트 색(sentences.groupKey → 색)과 고른 묶음(번역본만) */
+  colors: ReadonlyMap<string, string>;
+  picked: ReadonlySet<string>;
   onHover: (ranges: SentenceGroup["ranges"] | null) => void;
 }>) {
   const ref = useRef<HTMLDivElement>(null);
@@ -221,16 +271,21 @@ function TranslatedBlockBox({
     .join(" ");
   return (
     <div ref={ref} className={className} style={style} data-block-id={block.block_id}>
-      {groups.map((group, index) => (
-        <span
-          key={index}
-          className={index === linkedGroup ? "translated-sentence is-linked" : "translated-sentence"}
-          onMouseEnter={() => onHover(group.ranges)}
-          onMouseLeave={() => onHover(null)}
-        >
-          <StyledText text={group.text} />{" "}
-        </span>
-      ))}
+      {groups.map((group, index) => {
+        const key = groupKey(block.block_id, index);
+        return (
+          <span
+            key={index}
+            className={["translated-sentence", index === linkedGroup && "is-linked", picked.has(key) && "is-picked"].filter(Boolean).join(" ")}
+            data-group={index}
+            data-color={colors.get(key)}
+            onMouseEnter={() => onHover(group.ranges)}
+            onMouseLeave={() => onHover(null)}
+          >
+            <StyledText text={group.text} />{" "}
+          </span>
+        );
+      })}
     </div>
   );
 }
