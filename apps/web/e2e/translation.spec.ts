@@ -9,7 +9,7 @@ import { readFileSync } from "node:fs";
 
 import { expect, type Page, test } from "@playwright/test";
 
-import { fakeRuns, FIXTURE_DIR, uploadPdf } from "./fixture";
+import { clearAnnotations, clearThreads, fakeRuns, FIXTURE_DIR, menuItem, saveNote, SELECTION_STATUS, uploadPdf } from "./fixture";
 
 const FILE = "text-navigation.pdf";
 const DEFAULTS = {
@@ -35,6 +35,9 @@ async function prepare(page: Page, file = FILE) {
     .poll(async () => (await page.request.get(`/api/v1/versions/${uploaded.versionId}/pages/0/translations/ko`)).status(), { timeout: 30_000 })
     .toBe(404);
   expect((await page.request.put("/api/v1/settings", { data: DEFAULTS })).status()).toBe(200);
+  // 앞 실행이 남긴 원문 위 대화·주석은 칩으로 원문 글을 덮어, 문장에 마우스를 올리거나 글을 끌어 고르지 못하게 한다
+  await clearThreads(page, uploaded.paperId);
+  await clearAnnotations(page, uploaded.versionId);
   return uploaded;
 }
 
@@ -57,30 +60,41 @@ async function goToPage(page: Page, pageNumber: number) {
   await expect(page.locator(".page-box")).toHaveAttribute("data-page", String(pageNumber));
 }
 
-/** text layer에서 그 글이 그려진 화면 사각형 */
-async function textRect(page: Page, pageNumber: number, needle: string) {
-  return page.locator(`.page[data-page-number="${pageNumber}"] .textLayer`).evaluate((layer, needle) => {
-    const walker = document.createTreeWalker(layer, NodeFilter.SHOW_TEXT);
-    const nodes: Text[] = [];
-    while (walker.nextNode()) nodes.push(walker.currentNode as Text);
-    const joined = nodes.map((node) => node.data).join("");
-    const start = joined.indexOf(needle);
-    const end = start + needle.length;
-    const range = document.createRange();
-    let offset = 0;
-    for (const node of nodes) {
-      const next = offset + node.length;
-      if (start >= offset && start < next) range.setStart(node, start - offset);
-      if (end > offset && end <= next) {
-        range.setEnd(node, end - offset);
-        break;
+/** root 안의 글에서 그 글이 그려진 화면 사각형. select면 그 글을 고른다(PDF.js text layer와 번역 쪽 모두 쓴다) */
+async function findText(page: Page, root: string, needle: string, select = false) {
+  return page.locator(root).evaluate(
+    (element, { needle, select }) => {
+      const walker = document.createTreeWalker(element, NodeFilter.SHOW_TEXT);
+      const nodes: Text[] = [];
+      while (walker.nextNode()) nodes.push(walker.currentNode as Text);
+      const joined = nodes.map((node) => node.data).join("");
+      const start = joined.indexOf(needle);
+      if (start < 0) throw new Error(`글 없음: ${needle}`);
+      const end = start + needle.length;
+      const range = document.createRange();
+      let offset = 0;
+      for (const node of nodes) {
+        const next = offset + node.length;
+        if (start >= offset && start < next) range.setStart(node, start - offset);
+        if (end > offset && end <= next) {
+          range.setEnd(node, end - offset);
+          break;
+        }
+        offset = next;
       }
-      offset = next;
-    }
-    const rect = range.getBoundingClientRect();
-    return { left: rect.left, right: rect.right, top: rect.top, bottom: rect.bottom };
-  }, needle);
+      if (select) {
+        document.getSelection()!.removeAllRanges();
+        document.getSelection()!.addRange(range);
+      }
+      const rect = range.getBoundingClientRect();
+      return { left: rect.left, right: rect.right, top: rect.top, bottom: rect.bottom };
+    },
+    { needle, select },
+  );
 }
+
+/** text layer에서 그 글이 그려진 화면 사각형 */
+const textRect = (page: Page, pageNumber: number, needle: string) => findText(page, `.page[data-page-number="${pageNumber}"] .textLayer`, needle);
 
 test.afterEach(async ({ page }) => {
   await page.request.put("/api/v1/settings", { data: DEFAULTS });
@@ -350,6 +364,198 @@ test("글로 읽기: 번역문만 큰 글자로, 문장 강조, 번역 글꼴 �
   await expect(page.locator(".translation-reflow")).toHaveCount(0);
   await expect(page.locator(".translation-bar")).toHaveCount(0);
   await expect(page.getByRole("button", { name: "쪽 번역", exact: true })).toHaveAttribute("aria-pressed", "false");
+});
+
+test("번역본만: 원문 쪽 자리에 번역 쪽만 보이고, 쪽을 옮기면 그 쪽을 번역하며, 보기 방식을 기억한다", async ({ page }, testInfo) => {
+  test.skip(testInfo.project.name !== "dpr-1", "번역 흐름은 DPR과 무관하다");
+  const uploaded = await prepare(page);
+  await openReader(page, uploaded);
+  const pdfViewer = page.locator(".reader-scroll .pdfViewer");
+  /** 그 쪽의 번역 쪽이 원문 쪽과 같은 자리·같은 크기인지(가장 큰 차이, px) */
+  const offset = async (index: number) => {
+    const [a, b] = [(await page.locator(`.page[data-page-number="${index + 1}"]`).boundingBox())!, (await translated(page, index).boundingBox())!];
+    return Math.max(Math.abs(a.x - b.x), Math.abs(a.y - b.y), Math.abs(a.width - b.width), Math.abs(a.height - b.height));
+  };
+  // 레이아웃 유지로 켠 뒤 번역본만으로 바꾼다(보기 방식만 바뀌어도 번역 쪽 자리를 다시 잰다)
+  await page.getByRole("button", { name: "쪽 번역", exact: true }).click();
+  await expect(translated(page, 0).locator(".translated-block").first()).toHaveText("[번역] Paperloom Navigation Sample", { timeout: 15_000 });
+  await page.getByRole("button", { name: /^보기 방식/ }).click();
+  await page.getByRole("menuitemradio", { name: /번역본만/ }).click();
+  await expect(page.getByRole("button", { name: /^보기 방식/ })).toHaveText(/번역본만/);
+  await expect(page.locator(".translation-bar")).toContainText("원문 쪽 자리에 번역 쪽만");
+  await expect(page.getByRole("toolbar", { name: "쪽 번역 도구" })).toBeVisible();
+
+  // 1) 원문 쪽은 자리만 지키고 보이지 않으며, 그 자리에 번역 쪽이 있다
+  await expect(pdfViewer).toHaveCSS("visibility", "hidden");
+  await expect(translated(page, 0)).toBeVisible();
+  await expect.poll(() => offset(0)).toBeLessThan(1);
+  // 번역 제목 위를 누르면 원문 글자 층이 아니라 번역 쪽이 받는다
+  const title = (await translated(page, 0).locator(".translated-block").first().boundingBox())!;
+  expect(
+    await page.evaluate(([x, y]) => document.elementFromPoint(x, y)?.closest(".translated-page") !== null, [title.x + title.width / 2, title.y + title.height / 2]),
+  ).toBe(true);
+
+  // 2) 쪽을 옮기면 그 쪽을 번역한다(쪽 이동은 원문 쪽 자리를 따른다)
+  await goToPage(page, 2);
+  await expect(translated(page, 1).locator(".translated-block").first()).toHaveText("[번역] 2 Method", { timeout: 15_000 });
+  await expect.poll(() => offset(1)).toBeLessThan(1);
+
+  // 3) 새로고침해도 번역본만으로 본다
+  await page.reload();
+  await expect(page.getByRole("button", { name: /^보기 방식/ })).toHaveText(/번역본만/);
+  await expect(translated(page, 0).locator(".translated-block").first()).toHaveText("[번역] Paperloom Navigation Sample");
+  await expect(pdfViewer).toHaveCSS("visibility", "hidden");
+
+  // 4) 레이아웃 유지로 돌아가면 원문 쪽이 다시 보이고 번역 쪽은 그 오른쪽이다
+  await page.getByRole("button", { name: /^보기 방식/ }).click();
+  await page.getByRole("menuitemradio", { name: /원문과 나란히 · 레이아웃 유지/ }).click();
+  await expect(pdfViewer).toHaveCSS("visibility", "visible");
+  await expect
+    .poll(async () => {
+      const original = (await page.locator('.page[data-page-number="1"]').boundingBox())!;
+      return (await translated(page, 0).boundingBox())!.x - (original.x + original.width);
+    })
+    .toBeGreaterThan(0);
+});
+
+/** 보기 방식 메뉴에서 고른다 */
+async function chooseMode(page: Page, name: RegExp) {
+  await page.getByRole("button", { name: /^보기 방식/ }).click();
+  await page.getByRole("menuitemradio", { name }).click();
+}
+
+/** 요소의 자리를 그 쪽 상자에 대한 비율로(배율이 바뀌어도 견줄 수 있게) */
+async function pageFraction(page: Page, selector: string, frame: string) {
+  return page.evaluate(
+    ([selector, frame]) => {
+      const box = document.querySelector(selector)!.getBoundingClientRect();
+      const page = document.querySelector(frame)!.getBoundingClientRect();
+      return { left: (box.left - page.left) / page.width, top: (box.top - page.top) / page.height, right: (box.right - page.left) / page.width, bottom: (box.bottom - page.top) / page.height };
+    },
+    [selector, frame],
+  );
+}
+
+const SOURCE_MARK = '.page[data-page-number="1"] > .annotation-overlay > .quad-mark';
+const SECTION_ONE = "Section one introduces the cache model.";
+
+test("번역본만: 하이라이트는 걸친 원문 문장의 번역문에 칠하고, 원문과 나란히 보는 보기의 하이라이트는 그대로다", async ({ page }, testInfo) => {
+  // 2026-12-18 오너 요청. 하이라이트는 원문 낱말에 칠한 것이라 번역문 낱말과 맞지 않으므로 PDF 번역본 내보내기처럼 그 문장의 번역문 전체에 칠한다
+  test.skip(testInfo.project.name !== "dpr-1", "번역 흐름은 DPR과 무관하다");
+  const uploaded = await prepare(page);
+  await openReader(page, uploaded);
+  // 원문 보기에서 둘째 문장의 일부("cache model")를 회색으로 칠한다
+  await findText(page, '.page[data-page-number="1"] .textLayer', "cache model", true);
+  await menuItem(page, "하이라이트: 회색").click();
+  await expect(page.getByText("하이라이트를 저장했습니다.")).toBeVisible();
+  const marks = page.locator(SOURCE_MARK);
+  await expect(marks).toHaveCount(1);
+  const source = await pageFraction(page, SOURCE_MARK, '.page[data-page-number="1"]');
+  const sameAsSource = async () => {
+    await expect(marks).toHaveCount(1);
+    const now = await pageFraction(page, SOURCE_MARK, '.page[data-page-number="1"]');
+    for (const side of ["left", "top", "right", "bottom"] as const) expect(Math.abs(now[side] - source[side])).toBeLessThan(0.005);
+  };
+
+  // 1) 레이아웃 유지: 원문 쪽 하이라이트는 그대로이고 번역 쪽에는 칠하지 않는다(이전과 같다)
+  await page.getByRole("button", { name: "쪽 번역", exact: true }).click();
+  await expect(translated(page, 0).locator(".translated-block").first()).toHaveText("[번역] Paperloom Navigation Sample", { timeout: 15_000 });
+  await sameAsSource();
+  await expect(page.locator(".translated-sentence[data-color], .translated-highlight")).toHaveCount(0);
+
+  // 2) 번역본만: 하이라이트가 걸친 원문 문장의 번역 묶음 전체에 같은 색으로 칠한다. 그 번역 문단은 원문 하이라이트 자리를 덮는다
+  await chooseMode(page, /번역본만/);
+  const painted = translated(page, 0).locator(".translated-sentence[data-color]");
+  await expect(painted).toHaveCount(1);
+  await expect(painted).toHaveText(`[번역] ${SECTION_ONE}`);
+  await expect(painted).toHaveAttribute("data-color", "c3");
+  await expect(painted).toHaveCSS("background-color", "rgb(215, 211, 211)"); // --mark-c3, 원문 하이라이트와 같은 색
+  await expect(translated(page, 0).locator(".translated-highlight")).toHaveCount(0); // 짝을 찾았으니 원문 자리에 따로 칠하지 않는다
+  const block = await pageFraction(page, '.translated-page[data-page-index="0"] .translated-block:has(.translated-sentence[data-color])', '.translated-page[data-page-index="0"]');
+  expect(block.top).toBeLessThanOrEqual(source.top + 0.005);
+  expect(block.bottom).toBeGreaterThanOrEqual(source.bottom - 0.005);
+  expect(block.left).toBeLessThanOrEqual(source.left + 0.005);
+  expect(block.right).toBeGreaterThanOrEqual(source.right - 0.005);
+
+  // 3) 글로 읽기: 원문 쪽 하이라이트는 그대로이고 번역문에는 칠하지 않는다(이전과 같다)
+  await chooseMode(page, /글로 읽기/);
+  await expect(page.locator(".translation-reflow .translation-text")).toContainText(`[번역] ${SECTION_ONE}`);
+  await sameAsSource();
+  await expect(page.locator(".translated-sentence[data-color]")).toHaveCount(0);
+});
+
+test("번역본만: 번역문을 고르면 원문 보기와 같은 선택 메뉴가 뜨고, 하이라이트·주석·설명은 그 원문 문장으로 저장하고 보낸다", async ({ page }, testInfo) => {
+  // 2026-12-18 오너 요청. 번역문과 원문은 문장 묶음으로만 이어지므로 고른 글이 걸친 번역 문장의 원문 문장 전체를 원문 위치로 쓴다
+  test.skip(testInfo.project.name !== "dpr-1", "번역 흐름은 DPR과 무관하다");
+  const uploaded = await prepare(page);
+  try {
+    await openReader(page, uploaded);
+    const menu = page.getByRole("menu", { name: "고른 글로 할 일" });
+    const root = '.translated-page[data-page-index="0"]';
+    await page.getByRole("button", { name: "쪽 번역", exact: true }).click();
+    await expect(translated(page, 0).locator(".translated-block").first()).toHaveText("[번역] Paperloom Navigation Sample", { timeout: 15_000 });
+
+    // 레이아웃 유지에서는 번역문을 골라도 메뉴가 뜨지 않는다(이전과 같다)
+    await findText(page, root, "introduces the", true);
+    await page.waitForTimeout(300);
+    await expect(menu).toHaveCount(0);
+    await page.evaluate(() => document.getSelection()?.removeAllRanges());
+
+    // 1) 번역본만: 번역문 일부를 마우스로 끌어 고르면 메뉴가 고른 번역 문장 곁에 뜨고, 그 문장 묶음 전체를 고른 것으로 표시한다
+    await chooseMode(page, /번역본만/);
+    const sentence = translated(page, 0).locator(".translated-sentence", { hasText: `[번역] ${SECTION_ONE}` });
+    const part = await findText(page, root, "introduces the");
+    const middle = (part.top + part.bottom) / 2;
+    await page.mouse.move(part.left + 1, middle);
+    await page.mouse.down();
+    await page.mouse.move(part.right - 1, middle, { steps: 5 });
+    await page.mouse.up();
+    await expect(menu).toBeVisible();
+    await expect(sentence).toHaveClass(/is-picked/);
+    await expect(page.locator(SELECTION_STATUS)).toHaveAttribute("data-quote", SECTION_ONE); // 저장·질문할 글은 원문 문장 전체
+    const [menuBox, sentenceBox] = [(await menu.boundingBox())!, (await sentence.boundingBox())!];
+    expect(Math.abs(menuBox.y - (sentenceBox.y + sentenceBox.height + 8))).toBeLessThan(3); // 고른 번역 문장 바로 아래
+
+    // 2) 하이라이트: 원문 문장으로 저장하고 그 번역 문장에 칠한다
+    await menuItem(page, "하이라이트: 회색").click();
+    await expect(page.getByText("하이라이트를 저장했습니다.")).toBeVisible();
+    await expect(sentence).toHaveAttribute("data-color", "c3");
+    await expect(sentence).not.toHaveClass(/is-picked/);
+    const annotations = async () => (await (await page.request.get(`/api/v1/versions/${uploaded.versionId}/annotations`)).json()).annotations;
+    expect(await annotations()).toMatchObject([{ color: "c3", comment: "", anchor: { kind: "text", page_index: 0, quote: SECTION_ONE } }]);
+
+    // 3) 주석: 메모 창을 열어 원문 문장으로 저장한다
+    await findText(page, root, "Navigation fixture", true);
+    await expect(menu).toBeVisible();
+    await menuItem(page, "주석").click();
+    await saveNote(page, "번역본에서 쓴 메모");
+    expect(await annotations()).toContainEqual(
+      expect.objectContaining({ color: null, comment: "번역본에서 쓴 메모", anchor: expect.objectContaining({ quote: "Navigation fixture text for the outline and the find bar." }) }),
+    );
+
+    // 4) 설명: 원문 문장과 원문 문맥을 Claude에 보내고 원문 위 창에서 답한다
+    const runsBefore = fakeRuns().length;
+    await findText(page, root, "cache model", true);
+    await expect(menu).toBeVisible();
+    await menuItem(page, "설명").click();
+    await expect(page.locator(".inline-layer .inline-window .chat-answer")).toBeVisible({ timeout: 15_000 });
+    const explained = () => fakeRuns().slice(runsBefore).map((run) => run.message.message.content.map((block) => block.text ?? "").join("\n"));
+    await expect.poll(() => explained().some((text) => text.includes("## 질문 (설명)") && text.includes(`> ${SECTION_ONE}`))).toBe(true);
+
+    // 5) 원문과 나란히로 돌아가면 번역본에서 만든 하이라이트는 그 원문 문장 자리에 있다
+    await chooseMode(page, /원문과 나란히 · 레이아웃 유지/);
+    const mark = page.locator(`${SOURCE_MARK}[data-color="c3"]`);
+    await expect(mark).toHaveCount(1);
+    const box = (await mark.boundingBox())!;
+    const text = await textRect(page, 1, SECTION_ONE);
+    expect(Math.abs(box.x - text.left)).toBeLessThan(3);
+    expect(Math.abs(box.x + box.width - text.right)).toBeLessThan(3);
+    expect(Math.abs(box.y - text.top)).toBeLessThan(4);
+  } finally {
+    // 남긴 원문 위 대화·주석은 같은 fixture를 쓰는 시험(navigation.spec 등)의 원문 글을 덮으므로 실패해도 지운다
+    await clearThreads(page, uploaded.paperId);
+    await clearAnnotations(page, uploaded.versionId);
+  }
 });
 
 test("번역 모두 지우기: 확인하면 이 논문의 번역을 모두 지우고 보는 쪽은 다시 번역한다, 취소하면 그대로다", async ({ page }, testInfo) => {

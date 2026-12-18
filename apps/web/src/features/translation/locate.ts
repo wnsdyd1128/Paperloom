@@ -6,7 +6,8 @@
 
 export type TextPosition = Readonly<{ node: number; offset: number }>;
 
-const IGNORED = /[\s­‐‑-]/u;
+/** 견줄 때 빼는 글자: 공백과 하이픈들(-, 소프트 하이픈, U+2010, U+2011). 하이라이트 짝 찾기(highlightTargets)도 같은 규칙이다 */
+export const IGNORED = /[\s­‐‑-]/u;
 
 function fold(text: string): string {
   let out = "";

@@ -12,9 +12,13 @@ export type PageTarget = Readonly<{ pageIndex: number; element: HTMLElement; vie
 /** 한 쪽의 선택: 줄별 quad와, 첨자·분수 추정(subscripts.ts)에 쓰는 텍스트 조각(DOM 순서, pt 단위). */
 export type PageSelection = Readonly<{ pageIndex: number; quads: readonly Quad[]; fragments: readonly TextFragment[] }>;
 
+/** 번역본만 보기에서 고른 번역 문장 묶음 하나 (쪽, 문단 ID, 그 문단의 묶음 차례) */
+export type TranslatedPick = Readonly<{ pageIndex: number; blockId: string; group: number }>;
+
 /**
  * Reader의 현재 선택. 텍스트 선택은 추출된 그대로의 인용(text)과 첨자 추정 표기(displayQuote, 없으면 null)를,
- * 영역 선택(W04a)은 사용자가 끈 사각형 하나를 가진다.
+ * 영역 선택(W04a)은 사용자가 끈 사각형 하나를 가진다. 번역본만 보기에서 번역문을 골랐으면 그 원문 문장들이 선택이고
+ * translated는 고른 번역 문장 묶음들이다(메뉴 자리와 고른 표시를 번역문에 둔다).
  */
 export type ReaderSelection =
   | Readonly<{
@@ -24,6 +28,7 @@ export type ReaderSelection =
       prefix: string;
       suffix: string;
       pages: readonly PageSelection[];
+      translated?: readonly TranslatedPick[];
     }>
   | (RegionSelection & Readonly<{ kind: "region" }>);
 

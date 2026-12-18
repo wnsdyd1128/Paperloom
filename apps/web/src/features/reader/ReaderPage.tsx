@@ -25,9 +25,11 @@ import { useOutbox } from "../export/useOutbox";
 import { SettingsDialog } from "../settings/SettingsDialog";
 import { openTranslationChannel, pageInfos, scrollDelta, type TranslationChannel, viewPosition } from "../translation/channel";
 import { ReflowPanel, TRANSLATION_GAP, TranslationBar, TranslationLayer, useTranslationView } from "../translation/ReaderTranslation";
+import type { PageHighlight } from "../translation/highlightTargets";
 import { type LinkedSentence, useLinkedSentence } from "../translation/linkedSentence";
 import { sourceQuads } from "../translation/sourceHighlight";
 import type { SourceHover } from "../translation/TranslatedPage";
+import { pickedRect, translatedSelection } from "../translation/translatedSelection";
 import type { TranslationMode } from "../translation/TranslationControls";
 import { useTranslation } from "../translation/useTranslation";
 import { formatRoute } from "../../app/route";
@@ -211,6 +213,10 @@ export function ReaderPage({ paper, version, anchorId, openSession, textFocus, a
   const translationChannel = useRef<TranslationChannel | null>(null);
   const translationRef = useRef(translation);
   translationRef.current = translation;
+  // 번역본만 보기: 원문 쪽이 감춰지므로 번역 쪽에서 글을 고르고(translatedSelection) 하이라이트를 번역 쪽에 칠한다(2026-12-18 오너 요청)
+  const translationOnly = translationView.on && translationView.mode === "only";
+  const translationOnlyRef = useRef(translationOnly);
+  translationOnlyRef.current = translationOnly;
   const translationTab = useRef<Window | null>(null);
   const sourcePage = useRef<number | null>(null);
 
@@ -309,6 +315,17 @@ export function ReaderPage({ paper, version, anchorId, openSession, textFocus, a
         const viewer = viewerRef.current;
         const domSelection = document.getSelection();
         if (!viewer || !domSelection || domSelection.isCollapsed) return; // 비우면 마지막 선택을 유지한다
+        // 번역본만: 번역문을 고르면 그 원문 문장들을 고른 것으로 본다(번역문과 원문은 문장 묶음으로만 이어진다)
+        const layer = containerRef.current?.querySelector(".translation-layer");
+        if (translationOnlyRef.current && layer?.contains(domSelection.anchorNode)) {
+          const next = translatedSelection(domSelection.getRangeAt(0), layer, {
+            resolvePage: (pageIndex) => pageTarget(viewer, pageIndex),
+            entry: (pageIndex) => translationRef.current.entries.get(pageIndex),
+            context: CONTEXT_CHARS,
+          });
+          if (next) replaceSelection(next);
+          return;
+        }
         // PDF 쪽 안의 선택만 본다. 원문 위 창의 글을 고른 것은 쪽 위에 겹쳐 있어도 PDF 선택이 아니다.
         if (!containerRef.current?.querySelector(".pdfViewer")?.contains(domSelection.anchorNode)) return;
         const targets = allPageTargets(viewer);
@@ -382,8 +399,8 @@ export function ReaderPage({ paper, version, anchorId, openSession, textFocus, a
     let pressed: { x: number; y: number; selection: ReaderSelection | null } | null = null;
     const onPointerDown = (event: PointerEvent) => {
       pointerDownRef.current = !(event.target as Element).closest(".inline-layer");
-      // 쪽 영역(.pdfViewer) 안만 본다. 스크롤 막대를 누른 것은 빈 곳 누르기가 아니다.
-      const inPages = (event.target as Element).closest(".pdfViewer") !== null;
+      // 쪽 영역(.pdfViewer, 번역본만이면 그 자리의 번역 쪽) 안만 본다. 스크롤 막대를 누른 것은 빈 곳 누르기가 아니다.
+      const inPages = (event.target as Element).closest(".pdfViewer, .is-translation-only .translation-layer") !== null;
       // Ctrl을 누른 채 누르기는 참고문헌 번호 따라가기(referenceLinks)라 빈 곳 누르기가 아니다.
       const plain = event.button === 0 && !event.ctrlKey && !event.metaKey;
       pressed = inPages && plain ? { x: event.clientX, y: event.clientY, selection: selectionRef.current } : null;
@@ -417,7 +434,10 @@ export function ReaderPage({ paper, version, anchorId, openSession, textFocus, a
   const closeMenu = useCallback(() => setMenuOpen(false), []);
   const selectionRect = useCallback(() => {
     const viewer = viewerRef.current;
-    const spot = selectionSpot(selectionRef.current);
+    // 번역문에서 골랐으면 메뉴를 고른 번역 문장 곁에 띄운다(원문 문장 자리는 번역문과 어긋난다)
+    const current = selectionRef.current;
+    if (current?.kind === "text" && current.translated && containerRef.current) return pickedRect(containerRef.current, current.translated);
+    const spot = selectionSpot(current);
     const target = viewer && spot && pageTarget(viewer, spot.pageIndex);
     return target && spot ? quadsClientRect(target, spot.quads) : null;
   }, []);
@@ -638,6 +658,18 @@ export function ReaderPage({ paper, version, anchorId, openSession, textFocus, a
     marksRef.current = marks;
     redrawAllOverlays();
   }, [annotations.state, linked, focusedText, followed]);
+
+  // 번역본만: 원문 쪽의 하이라이트가 감춰지므로 번역 쪽에 칠할 하이라이트를 쪽별로 넘긴다(주석·링크 위치 강조는 넘기지 않는다)
+  const translationHighlights = useMemo(() => {
+    const byPage = new Map<number, PageHighlight[]>();
+    for (const item of annotations.state.kind === "ready" ? annotations.state.items : []) {
+      if (!item.color) continue;
+      const { anchor } = item;
+      const highlight = { annotationId: item.annotation_id, color: item.color, quote: anchor.quote, prefix: anchor.prefix, suffix: anchor.suffix, quads: anchor.quads };
+      byPage.set(anchor.page_index, [...(byPage.get(anchor.page_index) ?? []), highlight]);
+    }
+    return byPage;
+  }, [annotations.state]);
 
   useEffect(() => {
     if (linked.kind !== "found" || !pagesLoaded) return;
@@ -1188,7 +1220,14 @@ export function ReaderPage({ paper, version, anchorId, openSession, textFocus, a
           */}
           <div
             ref={containerRef}
-            className={["reader-scroll", regionMode && "region-mode", translationView.on && translationView.mode === "layout" && "is-translating"].filter(Boolean).join(" ")}
+            className={[
+              "reader-scroll",
+              regionMode && "region-mode",
+              translationView.on && translationView.mode === "layout" && "is-translating",
+              translationOnly && "is-translation-only",
+            ]
+              .filter(Boolean)
+              .join(" ")}
             tabIndex={0}
             aria-label="PDF 본문"
             lang="und"
@@ -1231,7 +1270,7 @@ export function ReaderPage({ paper, version, anchorId, openSession, textFocus, a
                 onOpenArtifact={showArtifact}
               />
             </div>
-            {translationView.on && translationView.mode === "layout" && pdfDocument && (
+            {translationView.on && (translationView.mode === "layout" || translationView.mode === "only") && pdfDocument && (
               <div lang="ko">
                 <TranslationLayer
                   viewer={viewerRef.current}
@@ -1242,6 +1281,9 @@ export function ReaderPage({ paper, version, anchorId, openSession, textFocus, a
                   pages={translationPages}
                   onHover={showSourceFromTranslation}
                   linked={linkedSentence}
+                  overlay={translationOnly}
+                  highlights={translationOnly ? translationHighlights : undefined}
+                  picked={translationOnly && selection?.kind === "text" ? selection.translated : undefined}
                 />
               </div>
             )}
