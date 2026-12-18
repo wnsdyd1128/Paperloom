@@ -352,6 +352,58 @@ test("글로 읽기: 번역문만 큰 글자로, 문장 강조, 번역 글꼴 �
   await expect(page.getByRole("button", { name: "쪽 번역", exact: true })).toHaveAttribute("aria-pressed", "false");
 });
 
+test("번역본만: 원문 쪽 자리에 번역 쪽만 보이고, 쪽을 옮기면 그 쪽을 번역하며, 보기 방식을 기억한다", async ({ page }, testInfo) => {
+  test.skip(testInfo.project.name !== "dpr-1", "번역 흐름은 DPR과 무관하다");
+  const uploaded = await prepare(page);
+  await openReader(page, uploaded);
+  const pdfViewer = page.locator(".reader-scroll .pdfViewer");
+  /** 그 쪽의 번역 쪽이 원문 쪽과 같은 자리·같은 크기인지(가장 큰 차이, px) */
+  const offset = async (index: number) => {
+    const [a, b] = [(await page.locator(`.page[data-page-number="${index + 1}"]`).boundingBox())!, (await translated(page, index).boundingBox())!];
+    return Math.max(Math.abs(a.x - b.x), Math.abs(a.y - b.y), Math.abs(a.width - b.width), Math.abs(a.height - b.height));
+  };
+  // 레이아웃 유지로 켠 뒤 번역본만으로 바꾼다(보기 방식만 바뀌어도 번역 쪽 자리를 다시 잰다)
+  await page.getByRole("button", { name: "쪽 번역", exact: true }).click();
+  await expect(translated(page, 0).locator(".translated-block").first()).toHaveText("[번역] Paperloom Navigation Sample", { timeout: 15_000 });
+  await page.getByRole("button", { name: /^보기 방식/ }).click();
+  await page.getByRole("menuitemradio", { name: /번역본만/ }).click();
+  await expect(page.getByRole("button", { name: /^보기 방식/ })).toHaveText(/번역본만/);
+  await expect(page.locator(".translation-bar")).toContainText("원문 쪽 자리에 번역 쪽만");
+  await expect(page.getByRole("toolbar", { name: "쪽 번역 도구" })).toBeVisible();
+
+  // 1) 원문 쪽은 자리만 지키고 보이지 않으며, 그 자리에 번역 쪽이 있다
+  await expect(pdfViewer).toHaveCSS("visibility", "hidden");
+  await expect(translated(page, 0)).toBeVisible();
+  await expect.poll(() => offset(0)).toBeLessThan(1);
+  // 번역 제목 위를 누르면 원문 글자 층이 아니라 번역 쪽이 받는다
+  const title = (await translated(page, 0).locator(".translated-block").first().boundingBox())!;
+  expect(
+    await page.evaluate(([x, y]) => document.elementFromPoint(x, y)?.closest(".translated-page") !== null, [title.x + title.width / 2, title.y + title.height / 2]),
+  ).toBe(true);
+
+  // 2) 쪽을 옮기면 그 쪽을 번역한다(쪽 이동은 원문 쪽 자리를 따른다)
+  await goToPage(page, 2);
+  await expect(translated(page, 1).locator(".translated-block").first()).toHaveText("[번역] 2 Method", { timeout: 15_000 });
+  await expect.poll(() => offset(1)).toBeLessThan(1);
+
+  // 3) 새로고침해도 번역본만으로 본다
+  await page.reload();
+  await expect(page.getByRole("button", { name: /^보기 방식/ })).toHaveText(/번역본만/);
+  await expect(translated(page, 0).locator(".translated-block").first()).toHaveText("[번역] Paperloom Navigation Sample");
+  await expect(pdfViewer).toHaveCSS("visibility", "hidden");
+
+  // 4) 레이아웃 유지로 돌아가면 원문 쪽이 다시 보이고 번역 쪽은 그 오른쪽이다
+  await page.getByRole("button", { name: /^보기 방식/ }).click();
+  await page.getByRole("menuitemradio", { name: /원문과 나란히 · 레이아웃 유지/ }).click();
+  await expect(pdfViewer).toHaveCSS("visibility", "visible");
+  await expect
+    .poll(async () => {
+      const original = (await page.locator('.page[data-page-number="1"]').boundingBox())!;
+      return (await translated(page, 0).boundingBox())!.x - (original.x + original.width);
+    })
+    .toBeGreaterThan(0);
+});
+
 test("번역 모두 지우기: 확인하면 이 논문의 번역을 모두 지우고 보는 쪽은 다시 번역한다, 취소하면 그대로다", async ({ page }, testInfo) => {
   // 2026-10-04 사용자 요청(작은 개선). REST만 있던 것을 번역 도구에 둔다
   test.skip(testInfo.project.name !== "dpr-1", "번역 흐름은 DPR과 무관하다");

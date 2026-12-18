@@ -1188,7 +1188,14 @@ export function ReaderPage({ paper, version, anchorId, openSession, textFocus, a
           */}
           <div
             ref={containerRef}
-            className={["reader-scroll", regionMode && "region-mode", translationView.on && translationView.mode === "layout" && "is-translating"].filter(Boolean).join(" ")}
+            className={[
+              "reader-scroll",
+              regionMode && "region-mode",
+              translationView.on && translationView.mode === "layout" && "is-translating",
+              translationView.on && translationView.mode === "only" && "is-translation-only",
+            ]
+              .filter(Boolean)
+              .join(" ")}
             tabIndex={0}
             aria-label="PDF 본문"
             lang="und"
@@ -1231,7 +1238,7 @@ export function ReaderPage({ paper, version, anchorId, openSession, textFocus, a
                 onOpenArtifact={showArtifact}
               />
             </div>
-            {translationView.on && translationView.mode === "layout" && pdfDocument && (
+            {translationView.on && (translationView.mode === "layout" || translationView.mode === "only") && pdfDocument && (
               <div lang="ko">
                 <TranslationLayer
                   viewer={viewerRef.current}
@@ -1242,6 +1249,7 @@ export function ReaderPage({ paper, version, anchorId, openSession, textFocus, a
                   pages={translationPages}
                   onHover={showSourceFromTranslation}
                   linked={linkedSentence}
+                  overlay={translationView.mode === "only"}
                 />
               </div>
             )}

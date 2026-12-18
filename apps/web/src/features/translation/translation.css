@@ -213,6 +213,12 @@
   margin-right: calc(var(--translation-width, 0px) + 16px);
 }
 
+/* 번역본만: 번역 쪽이 원문 쪽 자리에 겹친다. 원문 쪽은 자리(쪽 이동·확대·읽는 줄)만 지키고 보이지 않는다.
+   visibility라 원문 글자 층·강조도 함께 감춰지고 마우스도 받지 않는다(PDF.js는 화면에 그릴 쪽을 자리로 고른다). */
+.reader-scroll.is-translation-only .pdfViewer {
+  visibility: hidden;
+}
+
 .translation-layer {
   position: absolute;
   top: 0;
