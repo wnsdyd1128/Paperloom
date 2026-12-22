@@ -1,18 +1,20 @@
 /**
  * Reader의 쪽 번역 보기 (U7, 시안 Reader v3): 번역 줄(본문 위), 레이아웃 유지(원문 쪽 옆의 번역 쪽, 같은 스크롤),
- * 글로 읽기(오른쪽 칸), 별도 탭 안내 줄. 상태와 차례는 useTranslation이 맡는다.
+ * 번역본만(원문 쪽 자리에 번역 쪽, 원문은 감춤), 글로 읽기(오른쪽 칸), 별도 탭 안내 줄. 상태와 차례는 useTranslation이 맡는다.
  */
 import "./translation.css";
 
 import type { PDFDocumentProxy, PageViewport } from "pdfjs-dist";
 import type { PDFViewer } from "pdfjs-dist/web/pdf_viewer.mjs";
-import { type RefObject, useCallback, useLayoutEffect, useState } from "react";
+import { type RefObject, useCallback, useLayoutEffect, useMemo, useState } from "react";
 
 import { Icon } from "../../shared/Icon";
-import { contentFrame } from "../reader/selection";
+import { contentFrame, type TranslatedPick } from "../reader/selection";
 import type { Language } from "./api";
+import type { PageHighlight } from "./highlightTargets";
 import type { LinkedSentence } from "./linkedSentence";
 import type { PageInfo } from "./schedule";
+import { groupKey } from "./sentences";
 import { type PageSize, type SourceHover, TranslatedPage } from "./TranslatedPage";
 import { LANGUAGE_LABELS, ModeMenu, MODE_LABELS, pageStatus, type TranslationMode, TranslationToolbar, useTranslationFont } from "./TranslationControls";
 import { TranslationText } from "./TranslationText";
@@ -29,7 +31,7 @@ export function useTranslationView(): [TranslationView, (view: TranslationView) 
   const [view, setView] = useState<TranslationView>(() => {
     try {
       const stored = JSON.parse(localStorage.getItem(VIEW_KEY) ?? "null") as Partial<TranslationView> | null;
-      const mode = stored?.mode === "reflow" || stored?.mode === "tab" ? stored.mode : "layout";
+      const mode = stored?.mode === "only" || stored?.mode === "reflow" || stored?.mode === "tab" ? stored.mode : "layout";
       // 별도 탭은 탭을 다시 열어야 하므로 새로 열 때는 이 탭에서 본다
       return { on: stored?.on === true && mode !== "tab", mode: mode === "tab" ? "layout" : mode };
     } catch {
@@ -59,7 +61,13 @@ type BarProps = Readonly<{
   onFocusTab: () => void;
 }>;
 
-/** 본문 위 번역 줄: "20쪽 번역 · 한국어", 보기 방식, 지금 쪽 상태. 레이아웃 유지면 번역 도구도 여기 있다. */
+const MODE_NOTES: Readonly<Record<Exclude<TranslationMode, "tab">, string>> = {
+  layout: "왼쪽 원문 · 오른쪽 번역 · 함께 스크롤",
+  only: "원문 쪽 자리에 번역 쪽만",
+  reflow: "왼쪽 원문 · 오른쪽 번역문(글로 읽기)",
+};
+
+/** 본문 위 번역 줄: "20쪽 번역 · 한국어", 보기 방식, 지금 쪽 상태. 레이아웃 유지·번역본만이면 번역 도구도 여기 있다. */
 export function TranslationBar({ translation, language, mode, pageIndex, pageCount, info, onMode, onClose, onFocusTab }: BarProps) {
   if (mode === "tab") {
     return (
@@ -83,7 +91,7 @@ export function TranslationBar({ translation, language, mode, pageIndex, pageCou
       <b>
         {pageIndex + 1}쪽 번역 · {LANGUAGE_LABELS[language]}
       </b>
-      <span className="muted translation-bar-mode">{mode === "reflow" ? "왼쪽 원문 · 오른쪽 번역문(글로 읽기)" : "왼쪽 원문 · 오른쪽 번역 · 함께 스크롤"}</span>
+      <span className="muted translation-bar-mode">{MODE_NOTES[mode]}</span>
       <span className="translation-bar-status" role="status" data-status={translation.entries.get(pageIndex)?.status ?? "none"}>
         {status.text}
         {status.action && (
@@ -93,7 +101,7 @@ export function TranslationBar({ translation, language, mode, pageIndex, pageCou
         )}
       </span>
       <ModeMenu mode={mode} onMode={onMode} />
-      {mode === "layout" && <TranslationToolbar translation={translation} pageIndex={pageIndex} pageCount={pageCount} fontMode="layout" onClose={onClose} />}
+      {mode !== "reflow" && <TranslationToolbar translation={translation} pageIndex={pageIndex} pageCount={pageCount} fontMode="layout" onClose={onClose} />}
       {mode === "reflow" && (
         <button type="button" className="btn btn-icon translation-tool" aria-label="번역 닫기" title={`번역 닫기 (${MODE_LABELS[mode]})`} onClick={onClose}>
           <Icon name="x" size={15} />
@@ -116,6 +124,12 @@ type LayerProps = Readonly<{
   onHover: (hover: SourceHover) => void;
   /** 원문 문장에 마우스를 올린 동안 강조할 번역 문장 */
   linked: LinkedSentence;
+  /** 번역본만: 번역 쪽을 원문 쪽 옆이 아니라 원문 쪽 자리에 겹쳐 둔다(원문 쪽은 ReaderPage의 .is-translation-only가 감춘다) */
+  overlay?: boolean;
+  /** 번역본만: 쪽마다 하이라이트(원문 쪽의 하이라이트가 감춰지므로 번역 쪽에 칠한다) */
+  highlights?: ReadonlyMap<number, readonly PageHighlight[]>;
+  /** 번역본만: 번역문에서 고른 번역 문장 묶음들 */
+  picked?: readonly TranslatedPick[];
 }>;
 
 /**
@@ -125,8 +139,9 @@ type LayerProps = Readonly<{
  * 그린 쪽이 줄면 아래 쪽들이 올라간다. 쪽 상자 크기가 바뀌면 다시 잰다(2026-10-04 사용자 확인: 100%에서는 맞는데 확대하면 어긋났다).
  * 스크롤 영역의 .is-translating 클래스는 ReaderPage가 className으로 준다(여기서 classList로 바꾸면 영역 모드처럼
  * React가 className을 다시 쓸 때 지워져 원문 쪽이 번역 쪽 아래로 밀렸다, 2026-10-03 사용자 확인). 폭은 CSS 변수로 둔다.
+ * 번역본만(overlay)은 같은 번역 쪽을 원문 쪽 자리에 둔다. 원문 쪽이 자리를 그대로 차지하므로 쪽 이동·확대·읽는 줄은 원문 그대로다.
  */
-export function TranslationLayer({ viewer, pdfDocument, scrollRef, layoutKey, translation, pages, onHover, linked }: LayerProps) {
+export function TranslationLayer({ viewer, pdfDocument, scrollRef, layoutKey, translation, pages, onHover, linked, overlay = false, highlights, picked }: LayerProps) {
   const [placed, setPlaced] = useState<readonly Placed[]>([]);
   const [resized, setResized] = useState(0);
 
@@ -153,7 +168,7 @@ export function TranslationLayer({ viewer, pdfDocument, scrollRef, layoutKey, tr
         const page = contentFrame(view.div);
         return {
           pageIndex: view.id - 1,
-          left: page.left + page.width - frame.left + container.scrollLeft + TRANSLATION_GAP,
+          left: page.left - frame.left + container.scrollLeft + (overlay ? 0 : page.width + TRANSLATION_GAP),
           top: page.top - frame.top + container.scrollTop,
           viewport: view.viewport,
           size: { width: page.width, height: page.height },
@@ -168,9 +183,15 @@ export function TranslationLayer({ viewer, pdfDocument, scrollRef, layoutKey, tr
     });
     for (const view of views) observer.observe(view.div);
     return () => observer.disconnect();
-  }, [viewer, scrollRef, layoutKey, resized]);
+    // overlay가 바뀌면 원문 쪽이 옮겨 가므로(.is-translating 여백) 다시 잰다
+  }, [viewer, scrollRef, layoutKey, resized, overlay]);
 
   const load = useCallback((pageIndex: number) => !translation.entries.has(pageIndex) && void translation.load(pageIndex), [translation]);
+  const pickedByPage = useMemo(() => {
+    const byPage = new Map<number, Set<string>>();
+    for (const pick of picked ?? []) byPage.set(pick.pageIndex, (byPage.get(pick.pageIndex) ?? new Set()).add(groupKey(pick.blockId, pick.group)));
+    return byPage;
+  }, [picked]);
   return (
     <div className="translation-layer" aria-label="번역 쪽">
       {placed.map((item) => (
@@ -186,6 +207,8 @@ export function TranslationLayer({ viewer, pdfDocument, scrollRef, layoutKey, tr
             onHover={onHover}
             linked={linked}
             message={translation.entries.get(item.pageIndex)?.status === "ready" ? null : pageStatus(translation, item.pageIndex, pages[item.pageIndex]).text}
+            highlights={highlights?.get(item.pageIndex)}
+            picked={pickedByPage.get(item.pageIndex)}
           />
         </div>
       ))}

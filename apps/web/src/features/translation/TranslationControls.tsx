@@ -1,6 +1,6 @@
 /**
  * 쪽 번역 도구 (U7): 번역 줄·글로 읽기 머리·별도 탭 머리가 함께 쓴다. 모든 쪽 번역(본문 없는 쪽 제외, 사용자가 시작·멈춤, D11),
- * 지금 쪽 다시 번역, 번역 글꼴 크기, 닫기. 보기 방식 메뉴(레이아웃 유지·글로 읽기·별도 탭)와 쪽 상태 글도 여기 있다.
+ * 지금 쪽 다시 번역, 번역 글꼴 크기, 닫기. 보기 방식 메뉴(레이아웃 유지·번역본만·글로 읽기·별도 탭)와 쪽 상태 글도 여기 있다.
  */
 import { useEffect, useRef, useState, useSyncExternalStore } from "react";
 
@@ -10,7 +10,7 @@ import type { Language } from "./api";
 import type { PageInfo } from "./schedule";
 import type { Translation } from "./useTranslation";
 
-export type TranslationMode = "layout" | "reflow" | "tab";
+export type TranslationMode = "layout" | "only" | "reflow" | "tab";
 
 export const LANGUAGE_LABELS: Readonly<Record<Language, string>> = { ko: "한국어", en: "English" };
 const FONT = { min: 12, max: 24 }; // 설정의 번역 글꼴 범위 (preferences/models.py)
@@ -209,12 +209,13 @@ function FontStepper({ value, atMin, atMax, onStep, note }: Readonly<{ value: st
   );
 }
 
-const MODES: readonly Readonly<{ mode: TranslationMode; label: string; note: string; icon: "panel" | "fileText" | "share" }>[] = [
+const MODES: readonly Readonly<{ mode: TranslationMode; label: string; note: string; icon: "panel" | "languages" | "fileText" | "share" }>[] = [
   { mode: "layout", label: "원문과 나란히 · 레이아웃 유지", note: "같은 자리에 번역문을 놓은 쪽을 옆에 둡니다.", icon: "panel" },
+  { mode: "only", label: "번역본만 · 레이아웃 유지", note: "원문 쪽 자리에 번역 쪽만 둡니다. 원문은 감춥니다.", icon: "languages" },
   { mode: "reflow", label: "원문과 나란히 · 글로 읽기", note: "번역문만 이어 붙여 큰 글자로 읽습니다.", icon: "fileText" },
   { mode: "tab", label: "별도 브라우저 탭에서 열기", note: "다른 모니터에 번역을 띄울 때. 쪽 이동이 두 탭에서 맞춰집니다.", icon: "share" },
 ];
-export const MODE_LABELS: Readonly<Record<TranslationMode, string>> = { layout: "레이아웃 유지", reflow: "글로 읽기", tab: "별도 탭" };
+export const MODE_LABELS: Readonly<Record<TranslationMode, string>> = { layout: "레이아웃 유지", only: "번역본만", reflow: "글로 읽기", tab: "별도 탭" };
 
 /** 보기 방식 메뉴 (시안 "번역 보기 방식") */
 export function ModeMenu({ mode, onMode }: Readonly<{ mode: TranslationMode; onMode: (mode: TranslationMode) => void }>) {
@@ -261,7 +262,7 @@ export function ModeMenu({ mode, onMode }: Readonly<{ mode: TranslationMode; onM
             </button>
           ))}
           <div className="translation-mode-note">
-            번역 글꼴 단추: 레이아웃 유지는 원문 글자 크기 기준 %로, 글로 읽기는 px로 바꿉니다(글로 읽기 크기는 설정 › 화면에도 있습니다).
+            번역 글꼴 단추: 레이아웃 유지·번역본만은 원문 글자 크기 기준 %로, 글로 읽기는 px로 바꿉니다(글로 읽기 크기는 설정 › 화면에도 있습니다).
           </div>
         </div>
       )}
