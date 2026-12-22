@@ -171,6 +171,7 @@ def main() -> int:
     session = args[args.index("--resume") + 1] if "--resume" in args and "--fork-session" not in args else str(uuid.uuid4())
     if log := os.environ.get("FAKE_CLAUDE_LOG"):
         record = {"args": args, "env": sorted(key for key in WATCHED_ENV if key in os.environ), "message": message, "cwd": os.getcwd(), "session": session}
+        record["claude_env"] = {key: value for key, value in os.environ.items() if key.startswith("CLAUDE") or key == "DISABLE_UPDATES"}
         if "--system-prompt-file" in args:  # 설정의 개인화가 시스템 프롬프트에 붙는지 본다 (U6)
             with open(args[args.index("--system-prompt-file") + 1], encoding="utf-8") as prompt:
                 record["system_prompt"] = prompt.read()

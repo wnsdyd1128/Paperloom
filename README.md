@@ -323,7 +323,7 @@ Reader 머리의 인용 단추나 서재 줄 끝의 인용 단추(줄에 마우�
 
 ## 데이터와 개인정보
 
-- **저장 위치**: 압축본은 사용자 폴더의 `.paperloom/data`(Windows는 `%USERPROFILE%\.paperloom\data`), Docker는 볼륨 `paperloom_paperloom-data`. `docker compose ... down -v`는 이 볼륨까지 지우므로 서재가 사라집니다. 대화의 Claude Code 세션은 `%USERPROFILE%\.paperloom\claude-chat`에 남습니다.
+- **저장 위치**: 압축본은 사용자 폴더의 `.paperloom/data`(Windows는 `%USERPROFILE%\.paperloom\data`), Docker는 볼륨 `paperloom_paperloom-data`. `docker compose ... down -v`는 이 볼륨까지 지우므로 서재가 사라집니다. 대화의 Claude Code 세션은 `%USERPROFILE%\.claude\projects`의 Paperloom 폴더에 남습니다([전용 Claude Code](#paperloom-전용-claude-code)를 쓰면 `%USERPROFILE%\.paperloom\claude\config\projects`).
 - **접속 범위**: 서버와 브리지는 `127.0.0.1`에만 열려 같은 PC에서만 접속할 수 있습니다.
 - **Anthropic으로 가는 것**: 질문과 그 근거(고른 글·앞뒤 문단, 범위에 따른 논문 본문, 고른 영역 이미지, 질문에 적은 번호의 원본 그림, 프로젝트 대화의 지침·카드와 원문을 붙인 논문의 본문), 번역할 쪽의 문단, 카드를 만들 논문의 본문. claude.ai 구독 사용량으로 처리되며 그 밖의 외부 서비스는 부르지 않습니다. 다만 관련 연구를 찾는 스킬(`/review-paper`·`/explore-literature`)을 쓰면 Claude Code가 웹 검색을 하고 학술 사이트(arXiv·OpenReview·ACL Anthology·DBLP·OpenAlex·Semantic Scholar·Crossref)를 읽으므로, 검색어로 논문 제목이나 주제가 나갈 수 있습니다. 문서 레이아웃 모델과 글줄 인식 모델은 압축본·이미지를 만들 때 Hugging Face에서 받아 넣습니다(논문은 보내지 않습니다).
 - **API 키**: 쓰지 않습니다. 환경 변수에 API 키가 있어도 브리지가 Claude Code에 넘기지 않습니다.
@@ -377,6 +377,7 @@ docker run --rm -v paperloom_paperloom-data:/from -v "$HOME/.paperloom:/to" alpi
 | `Claude Code 브리지가 꺼져 있습니다` | 압축본의 실행 파일을 다시 켜거나(Docker는 [브리지를 실행](#브리지)) `다시 확인` |
 | `Claude Code CLI(claude)를 찾지 못했습니다` | [Claude Code를 설치](#1-claude-code-설치로그인)한 뒤 Paperloom 창을 닫고 다시 켭니다 |
 | `Claude Code에 로그인하지 않았습니다` | 터미널에서 `claude`를 실행해 구독 계정으로 로그인. 1분 안에 Paperloom이 알아챕니다 |
+| `Paperloom 전용 Claude Code`가 없거나 로그인하지 않았다는 안내 | [Paperloom 전용 Claude Code](#paperloom-전용-claude-code)의 `setup`이나 `login`을 다시 실행 |
 | Paperloom 창에 `8000번 포트를 열지 못했습니다`나 `8001번 포트를 열지 못했습니다` | 다른 프로그램이 그 포트를 씁니다. Windows에서는 Hyper-V, WSL, Docker가 포트를 예약해 막기도 합니다. `netsh int ipv4 show excludedportrange protocol=tcp`를 실행했을 때 나오는 범위에 그 포트가 들어 있으면 예약 때문에 막힌 경우입니다. 그 포트를 쓰는 프로그램을 끄거나 `Paperloom` 폴더의 `config/paperloom.yaml`에서 포트를 바꿉니다. 서버 포트(8000)는 `port` 값을 고칩니다. 브리지 포트(8001)는 `app:` 아래에 `claude_code_url: http://127.0.0.1:8011`처럼 한 줄을 추가합니다. 8000번 포트를 쓰는 프로그램이 Docker로 실행한 Paperloom 서버라면 끄지 않아도 됩니다. 실행 파일이 그 서버를 그대로 씁니다 |
 | (Windows) 압축을 풀 때 경로가 너무 길다는 오류 | `C:\Paperloom`처럼 짧은 경로에 풉니다 |
 | (Windows) Paperloom 창에 `지정된 경로를 찾을 수 없습니다.`가 나오고 멈춤 | 압축을 끝까지 풀지 않고 zip 안에서 실행했거나 `Paperloom.cmd`만 옮겼습니다. [폴더째 풀고](#2-paperloom-받기) 그 안의 `Paperloom.cmd`를 실행합니다 |
@@ -402,6 +403,7 @@ cd apps\web; npm ci
 | 서버와 브리지 함께 | `backend\.venv\Scripts\python.exe -m paperloom.launcher --config ops\config\local.yaml` | 압축본의 `Paperloom.cmd`가 부르는 실행기. 떠 있는 쪽은 다시 띄우지 않음 |
 | 레이아웃 모델 받기 | `backend\.venv\Scripts\python.exe -m paperloom.documents.layout_model download --config ops\config\local.yaml` | `var/models`에 130MB. 없으면 규칙만으로 표·그림을 가림 |
 | 글줄 인식 모델 받기 | `backend\.venv\Scripts\python.exe -m paperloom.documents.ocr_model download --config ops\config\local.yaml` | `var/models`에 21MB(모델과 글자 사전). 없으면 글꼴 정보로 읽지 못한 글자는 못 읽은 채로 둠 |
+| 전용 Claude Code 준비 | `backend\.venv\Scripts\python.exe -m paperloom.integrations.claude_code.dedicated setup`, 이어서 `… dedicated login` | [Paperloom 전용 Claude Code](#paperloom-전용-claude-code) |
 | 웹 개발 서버 | `apps\web`에서 `npm run dev` | <http://127.0.0.1:5173>, 서버는 따로 실행 |
 | 백엔드 시험 | `backend\.venv\Scripts\python.exe -m pytest -q` | |
 | 웹 시험 | `apps\web`에서 `npm run typecheck`, `npx vitest run` | |
@@ -424,6 +426,22 @@ ops/                            Docker Compose, 압축본(ops/bundle), 실행 �
 `swagger-ui-dist`에 딸려 오는 `@scarf/scarf`는 `npm` 설치 때 통계를 보내는 패키지입니다. `apps/web/package.json`의 `scarfSettings`로 꺼 두었습니다.
 
 푸시와 PR마다 [GitHub Actions](https://github.com/wnsdyd1128/Paperloom/actions)가 백엔드·웹 시험, Docker 이미지 빌드, 압축본(Windows·리눅스 x64·arm64·macOS) 빌드와 시험, Windows에서 Edge로 브라우저 시험을 돌립니다. `v*` 태그를 올리면 같은 검사를 거쳐 이미지를 `ghcr.io/wnsdyd1128/paperloom`에 올리고 압축본을 붙인 GitHub Release를 만듭니다.
+
+### Paperloom 전용 Claude Code
+
+이 PC에 설치된 `claude`와 따로 도는 Claude Code를 Paperloom에만 쓸 수 있습니다(선택, Windows x64). 저장소 폴더에서 아래 두 명령을 실행하고 Paperloom(브리지)을 다시 켭니다.
+
+```powershell
+backend\.venv\Scripts\python.exe -m paperloom.integrations.claude_code.dedicated setup
+backend\.venv\Scripts\python.exe -m paperloom.integrations.claude_code.dedicated login
+```
+
+- `setup`은 버전을 고정한 Claude Code(약 330MB)를 Anthropic에서 받아 sha256을 확인하고 `%USERPROFILE%\.paperloom\claude`에 둡니다. 설정·로그인·대화 세션은 그 안의 `config` 폴더에 따로 남습니다. 이 PC의 `claude` 실행 파일·설정·로그인과 `PATH`는 바꾸지 않습니다.
+- `setup`은 `%USERPROFILE%\.claude`에 있던 Paperloom 대화 세션도 복사해 이전 대화를 이어 물을 수 있게 합니다. 원본은 그대로 두고, 다시 실행해도 이미 복사한 세션은 덮어쓰지 않습니다.
+- `login`은 브라우저로 claude.ai 구독 계정에 로그인합니다. 이 PC의 `claude`와 같은 계정이면 구독 사용량 한도도 같이 씁니다.
+- 이 폴더가 있으면 Paperloom은 전용 Claude Code만 씁니다. 실행 파일이 없거나 손상돼도 이 PC의 `claude`로 넘어가지 않고 오류를 보입니다. `PAPERLOOM_CLAUDE_CLI`로 경로를 정하면 그 경로가 먼저입니다.
+- 자동 업데이트는 꺼져 있습니다. Paperloom이 고정한 버전이 바뀌면 `setup`을 다시 실행합니다.
+- 이 PC의 `claude`로 되돌리려면 Paperloom을 끄고 `%USERPROFILE%\.paperloom\claude` 폴더의 이름을 바꾸거나 지웁니다. 지우면 전용 로그인과 그 뒤의 대화 세션도 사라집니다.
 
 ## 기여
 
