@@ -8,6 +8,7 @@
   `--safe-mode`도), MCP 도구를 끄고, 시스템 프롬프트를 논문 읽기 규칙으로 바꾼다. 내장 도구는 차례마다 고른 것만 켠다:
   대화는 Paperloom 스킬(Skill)과 사용자가 고른 스킬의 도구(skills.py), 쪽 번역은 없다. 대화 기록은 전용 작업 폴더의
   Claude Code 세션으로 남는다.
+- 전용 폴더(~/.paperloom/claude, dedicated)를 준비했으면 이 PC의 claude 대신 그 안의 실행 파일·설정·로그인만 쓴다.
 """
 
 import json
@@ -27,6 +28,8 @@ log = logging.getLogger("paperloom.claude_code")
 # Anthropic API 설정(ANTHROPIC_로 시작) 전부, 다른 추론 공급자 선택, 장기 OAuth 토큰.
 SCRUBBED_PREFIXES = ("ANTHROPIC_", "CLAUDE_CODE_USE_")
 SCRUBBED_ENV = ("CLAUDE_CODE_OAUTH_TOKEN",)
+DEDICATED_SCRUBBED_PREFIX = "CLAUDE"  # 전용 CLI에는 이 PC의 Claude Code 설정(CLAUDECODE, CLAUDE_* 전부)을 넘기지 않는다
+DEDICATED_COMMAND = "python -m paperloom.integrations.claude_code.dedicated"
 SUBSCRIPTION_AUTH = "claude.ai"
 MODELS = ("sonnet", "opus", "haiku")
 AUTH_CACHE_SECONDS = 60
@@ -70,17 +73,36 @@ def locate(override: str | None) -> list[str] | None:
     return [str(installed)] if installed.exists() else None
 
 
+def child_env(config_dir: Path | None = None) -> dict[str, str]:
+    """Claude Code에 넘길 환경변수. config_dir는 전용 CLI의 설정 폴더(로그인·세션도 여기에 둔다)다. None이면 이 PC의 claude다."""
+    prefixes = SCRUBBED_PREFIXES if config_dir is None else (*SCRUBBED_PREFIXES, DEDICATED_SCRUBBED_PREFIX)
+    env = {key: value for key, value in os.environ.items() if key.upper() not in SCRUBBED_ENV and not key.upper().startswith(prefixes)}
+    if config_dir is not None:
+        # 판은 Paperloom이 고정한다(dedicated.VERSION). 자동 업데이트와 claude update·install을 모두 막는다
+        env.update(CLAUDE_CONFIG_DIR=str(config_dir), DISABLE_UPDATES="1")
+    return env
+
+
 class ClaudeCli:
-    def __init__(self, command: list[str] | None, work_dir: Path, timeout_seconds: float = RUN_TIMEOUT_SECONDS) -> None:
+    def __init__(
+        self, command: list[str] | None, work_dir: Path, timeout_seconds: float = RUN_TIMEOUT_SECONDS, *, config_dir: Path | None = None,
+    ) -> None:
+        """config_dir: Paperloom 전용 CLI의 설정 폴더. None이면 이 PC의 claude를 그 설정·로그인대로 쓴다."""
         self._command = command
         self._work_dir = work_dir
         self._timeout = timeout_seconds
+        self._config_dir = config_dir
         self._status: tuple[float, dict] | None = None
 
     @property
     def work_dir(self) -> Path:
         """Claude Code를 실행하는 전용 폴더(대화 세션, Paperloom 스킬·project 설정)."""
         return self._work_dir
+
+    @property
+    def dedicated(self) -> bool:
+        """Paperloom 전용 CLI인지(아니면 이 PC의 claude)."""
+        return self._config_dir is not None
 
     def status(self) -> dict:
         """버전과 로그인 상태(이메일·조직은 뺀다). 잠시 기억해 둔다."""
@@ -110,6 +132,16 @@ class ClaudeCli:
 
     def check_ready(self) -> None:
         status = self.status()
+        if self.dedicated:
+            if not status["installed"]:
+                raise ClaudeNotReady(
+                    "CLAUDE_NOT_INSTALLED",
+                    f"Paperloom 전용 Claude Code가 없거나 손상됐거나 판이 다릅니다. {DEDICATED_COMMAND} setup으로 다시 준비한 뒤 Paperloom을 다시 켜세요.",
+                )
+            if not status["logged_in"]:
+                raise ClaudeNotReady(
+                    "CLAUDE_NOT_LOGGED_IN", f"Paperloom 전용 Claude Code에 로그인하지 않았습니다. {DEDICATED_COMMAND} login으로 로그인하세요.",
+                )
         if not status["installed"]:
             raise ClaudeNotReady("CLAUDE_NOT_INSTALLED", "Claude Code CLI(claude)를 찾지 못했습니다.")
         if not status["logged_in"]:
@@ -182,7 +214,7 @@ class ClaudeCli:
             arguments += ["--effort", effort]
         launched = time.monotonic()
         process = subprocess.Popen(
-            [*self._command, *arguments], cwd=self._work_dir, env=self._env(), stdin=subprocess.PIPE, stdout=subprocess.PIPE,
+            [*self._command, *arguments], cwd=self._work_dir, env=child_env(self._config_dir), stdin=subprocess.PIPE, stdout=subprocess.PIPE,
             stderr=subprocess.PIPE, text=True, encoding="utf-8", errors="replace",
         )
         timed_out = threading.Event()
@@ -262,16 +294,9 @@ class ClaudeCli:
             "measure": _measure(result, launched, ready_at, first_text_at),
         }
 
-    def _env(self) -> dict[str, str]:
-        return {
-            key: value
-            for key, value in os.environ.items()
-            if key.upper() not in SCRUBBED_ENV and not key.upper().startswith(SCRUBBED_PREFIXES)
-        }
-
     def _call(self, arguments: list[str]) -> subprocess.CompletedProcess:
         return subprocess.run(
-            [*self._command, *arguments], env=self._env(), capture_output=True, text=True, encoding="utf-8", errors="replace", timeout=30
+            [*self._command, *arguments], env=child_env(self._config_dir), capture_output=True, text=True, encoding="utf-8", errors="replace", timeout=30
         )
 
 

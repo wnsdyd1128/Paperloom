@@ -138,7 +138,7 @@ def _report(cli: ClaudeCli) -> None:
         cli.check_ready()
     except ClaudeNotReady as not_ready:
         print(f"Claude Code: {not_ready.message}")
-        if not_ready.code == "CLAUDE_NOT_INSTALLED":
+        if not_ready.code == "CLAUDE_NOT_INSTALLED" and not cli.dedicated:
             print("  Claude Code를 설치하고 로그인한 뒤 Paperloom을 다시 켜세요: https://code.claude.com/docs/ko/setup")
         print("  AI 기능(설명·번역·대화)을 빼면 읽기·검색·하이라이트·주석은 지금도 쓸 수 있습니다.")
         return
